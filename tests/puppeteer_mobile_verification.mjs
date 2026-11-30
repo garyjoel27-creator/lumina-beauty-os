@@ -13,6 +13,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import bookingHandler from '../netlify/functions/booking.js';
+import syncHandler from '../netlify/functions/sync.js';
+import adminHandler from '../netlify/functions/admin.js';
+import { resetMemoryStore, getShopConfig } from '../netlify/functions/lib/blobsClient.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -292,6 +296,240 @@ async function main() {
 
       await page.close();
       await ctx.close();
+    }
+
+    // =========================================================================
+    // Phase B: Full-Stack Persistence Across Reload (Real Netlify Functions + Blobs)
+    // =========================================================================
+    console.log('\n🔄 Phase B: Testing Full-Stack Reload Persistence (Horarios, Tarifas -> QR Portal -> Clientas CRUD)...');
+    resetMemoryStore();
+    await getShopConfig('campodonico-nails');
+    await getShopConfig('peluqueria-estetica');
+
+    const fsServer = await new Promise((resolve) => {
+      const s = http.createServer(async (req, res) => {
+        const fullUrl = `http://127.0.0.1:${s.address().port}${req.url}`;
+        const urlPath = (req.url || '/').split('?')[0];
+        if (urlPath.startsWith('/api/')) {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const bodyBuffer = Buffer.concat(chunks);
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (v) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+          }
+          const webReq = new Request(fullUrl, {
+            method: req.method,
+            headers,
+            body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : bodyBuffer,
+          });
+          let webRes;
+          if (urlPath.startsWith('/api/admin/')) webRes = await adminHandler(webReq, {});
+          else if (urlPath.includes('/sync')) webRes = await syncHandler(webReq, {});
+          else webRes = await bookingHandler(webReq, {});
+          res.statusCode = webRes.status;
+          webRes.headers.forEach((val, key) => res.setHeader(key, val));
+          res.end(await webRes.text());
+          return;
+        }
+        let filePath = path.join(distDir, urlPath === '/' ? 'index.html' : urlPath);
+        if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+          filePath = path.join(distDir, 'index.html');
+        }
+        const ext = path.extname(filePath);
+        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+        fs.createReadStream(filePath).pipe(res);
+      });
+      s.listen(0, '127.0.0.1', () => {
+        resolve({ server: s, baseUrl: `http://127.0.0.1:${s.address().port}` });
+      });
+    });
+
+    try {
+      const pCtx = await browser.createBrowserContext();
+      const pPage = await pCtx.newPage();
+      await pPage.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+
+      await pPage.goto(`${fsServer.baseUrl}/?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
+      await new Promise((r) => setTimeout(r, 350));
+
+      // Edit Horarios (Domingo ON + Cada 45 min) & Carta y Precios (+2€ first service + new service)
+      await pPage.click('[data-testid="open-schedule-services-btn"]');
+      await pPage.waitForSelector('[data-testid="schedule-services-modal"]');
+      const toggledDom = await pPage.evaluate(() => {
+        const domBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+          (b.getAttribute('title') || '').startsWith('Domingo:')
+        );
+        const min45 = Array.from(document.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('Cada 45 min')
+        );
+        if (domBtn && domBtn.textContent.includes('OFF')) domBtn.click();
+        if (min45) min45.click();
+        return Boolean(domBtn && min45);
+      });
+      check(toggledDom, 'Schedule modal toggles Domingo & selects Cada 45 min');
+
+      await pPage.click('[data-testid="tab-services"]');
+      await pPage.waitForSelector('[data-testid="add-service-btn"]');
+      const priceMeta = await pPage.evaluate(() => {
+        const modal = document.querySelector('[data-testid="schedule-services-modal"]');
+        const inp = modal?.querySelector('input[aria-label^="Precio de "]');
+        const plus = modal?.querySelector('button[aria-label="Subir precio"]');
+        const initialVal = Number(inp?.value || 0);
+        if (plus) {
+          plus.click();
+          plus.click();
+        }
+        return { label: inp?.getAttribute('aria-label') || '', expectedPrice: initialVal + 2 };
+      });
+
+      await pPage.click('[data-testid="add-service-btn"]');
+      await pPage.waitForSelector('input[placeholder*="Manicura Rusa"]');
+      await pPage.click('input[placeholder*="Manicura Rusa"]', { clickCount: 3 });
+      await pPage.type('input[placeholder*="Manicura Rusa"]', 'Manicura Rusa SPA');
+      await pPage.click('form input[type="number"]', { clickCount: 3 });
+      await pPage.type('form input[type="number"]', '34');
+      await pPage.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll('button[type="submit"]')).find((b) =>
+          b.textContent.includes('Añadir a la carta')
+        );
+        btn?.click();
+      });
+      await new Promise((r) => setTimeout(r, 150));
+
+      await pPage.click('[data-testid="save-schedule-services-btn"]');
+      await new Promise((r) => setTimeout(r, 500));
+
+      // Reload & verify schedule + prices + added treatment survived!
+      await pPage.reload({ waitUntil: 'networkidle0' });
+      await new Promise((r) => setTimeout(r, 350));
+      await pPage.click('[data-testid="open-schedule-services-btn"]');
+      await pPage.waitForSelector('[data-testid="schedule-services-modal"]');
+      const reloadedSchedule = await pPage.evaluate(() => {
+        const domBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+          (b.getAttribute('title') || '').startsWith('Domingo:')
+        );
+        return {
+          domOn: Boolean(domBtn && domBtn.textContent.includes('ON')),
+          min45On: document.body.innerText.includes('Cada 45 min'),
+        };
+      });
+      await pPage.click('[data-testid="tab-services"]');
+      await new Promise((r) => setTimeout(r, 150));
+      const reloadedServices = await pPage.evaluate((lbl) => {
+        const modal = document.querySelector('[data-testid="schedule-services-modal"]');
+        const inp = modal?.querySelector(`input[aria-label="${lbl}"]`);
+        const names = modal ? Array.from(modal.querySelectorAll('input[type="text"]')).map((i) => i.value) : [];
+        return {
+          price: Number(inp?.value || 0),
+          hasNew: names.includes('Manicura Rusa SPA'),
+        };
+      }, priceMeta.label);
+      check(
+        reloadedSchedule.domOn && reloadedServices.price === priceMeta.expectedPrice && reloadedServices.hasNew,
+        `Full-stack reload persisted Domingo ON, edited price (${reloadedServices.price}€) & Manicura Rusa SPA`
+      );
+      await pPage.click('[aria-label="Cerrar horarios y tarifas"]');
+      await new Promise((r) => setTimeout(r, 120));
+
+      // Verify Customer QR Portal (/r/campodonico-nails) reflects updated price & treatment
+      await pPage.goto(`${fsServer.baseUrl}/r/campodonico-nails`, { waitUntil: 'networkidle0' });
+      const pubUpdated = await pPage.evaluate((expectedPrice) => {
+        const txt = document.body.innerText;
+        return txt.includes('Manicura Rusa SPA') && txt.includes('34€') && txt.includes(`${expectedPrice}€`);
+      }, priceMeta.expectedPrice);
+      check(pubUpdated, `Public QR portal /r/campodonico-nails shows edited price (${priceMeta.expectedPrice}€) & Manicura Rusa SPA`);
+
+      // Verify Clientas Create -> Reload -> Edit -> Reload -> Delete (No Resurrection) -> Reload
+      await pPage.goto(`${fsServer.baseUrl}/clients?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
+      await new Promise((r) => setTimeout(r, 300));
+      await pPage.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('Nueva Clienta') || b.textContent.includes('Crear Primera Ficha')
+        );
+        btn?.click();
+      });
+      await pPage.waitForSelector('input[placeholder="Ej. Valeria Betancor"]');
+      await pPage.click('input[placeholder="Ej. Valeria Betancor"]', { clickCount: 3 });
+      await pPage.type('input[placeholder="Ej. Valeria Betancor"]', 'Clienta Persistencia UI');
+      await pPage.click('input[placeholder="Ej. 638 877 945"]', { clickCount: 3 });
+      await pPage.type('input[placeholder="Ej. 638 877 945"]', '612887766');
+      await pPage.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll('button[type="submit"]')).find((b) =>
+          b.textContent.includes('Guardar Ficha')
+        );
+        btn?.click();
+      });
+      await new Promise((r) => setTimeout(r, 500));
+
+      await pPage.reload({ waitUntil: 'networkidle0' });
+      await new Promise((r) => setTimeout(r, 350));
+      check(
+        await pPage.evaluate(() => document.body.innerText.includes('Clienta Persistencia UI')),
+        'Created client survives browser reload'
+      );
+
+      // Open profile of newly created client & edit
+      await pPage.evaluate(() => {
+        const perfilBtns = Array.from(document.querySelectorAll('button')).filter((b) =>
+          b.textContent.trim().startsWith('Perfil')
+        );
+        perfilBtns[0]?.click();
+      });
+      await pPage.waitForSelector('[data-testid="arsopol-panel"]');
+      await pPage.evaluate(() => {
+        const editBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+          b.textContent.trim() === 'Editar'
+        );
+        editBtn?.click();
+      });
+      await pPage.waitForSelector('input[placeholder="Ej. Valeria Betancor"]');
+      await pPage.click('input[placeholder="Ej. Valeria Betancor"]', { clickCount: 3 });
+      await pPage.type('input[placeholder="Ej. Valeria Betancor"]', 'Clienta Editada VIP');
+      await pPage.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll('button[type="submit"]')).find((b) =>
+          b.textContent.includes('Guardar Cambios')
+        );
+        btn?.click();
+      });
+      await new Promise((r) => setTimeout(r, 500));
+
+      await pPage.reload({ waitUntil: 'networkidle0' });
+      await new Promise((r) => setTimeout(r, 350));
+      check(
+        await pPage.evaluate(() => document.body.innerText.includes('Clienta Editada VIP')),
+        'Edited client name survives browser reload'
+      );
+
+      // Delete & verify no resurrection
+      await pPage.evaluate(() => {
+        const delBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('Derecho de Supresión')
+        );
+        delBtn?.click();
+      });
+      await new Promise((r) => setTimeout(r, 120));
+      await pPage.evaluate(() => {
+        const confBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('Confirmar Borrado')
+        );
+        confBtn?.click();
+      });
+      await new Promise((r) => setTimeout(r, 500));
+
+      await pPage.reload({ waitUntil: 'networkidle0' });
+      await new Promise((r) => setTimeout(r, 350));
+      const stillPresent = await pPage.evaluate(
+        () =>
+          document.body.innerText.includes('Clienta Editada VIP') ||
+          document.body.innerText.includes('Clienta Persistencia UI')
+      );
+      check(!stillPresent, 'Deleted client does NOT resurrect after browser reload');
+
+      await pPage.close();
+      await pCtx.close();
+    } finally {
+      fsServer.server.close();
     }
   } finally {
     await browser.close();

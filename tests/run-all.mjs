@@ -910,6 +910,210 @@ await test('20. Audit V2 Parity: mergeSyncedClients preserves fresh local photos
   assert.equal(getClientPortrait({ avatar: '', treatments: [] }), '');
 });
 
+await test('21. Persistence: update_shop_schedule saves hours, edited prices & new service across /sync, /public-state & /booking', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  const initial = await getShopConfig(slug);
+  const editedServices = [
+    ...initial.services.slice(0, 2).map((s, idx) => (idx === 0 ? { ...s, price: 47, durationMinutes: 60 } : s)),
+    { id: 'nails-custom-test', name: 'Nivelación Gel Premium', price: 39, durationMinutes: 45 },
+  ];
+
+  const upd = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'update_shop_schedule',
+        payload: {
+          schedule: {
+            workDays: [1, 2, 3, 4, 5],
+            startHour: 9,
+            endHour: 21,
+            slotMinutes: 45,
+            hoursByDay: {
+              1: { openTime: '09:00', closeTime: '21:00' },
+              2: { openTime: '10:00', closeTime: '20:00' },
+              3: { openTime: '10:00', closeTime: '19:00' },
+              4: { openTime: '10:00', closeTime: '19:00' },
+              5: { openTime: '10:00', closeTime: '19:00' },
+            },
+          },
+          services: editedServices,
+        },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(upd.status, 200);
+
+  const syncRes = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(syncRes.status, 200);
+  const syncData = await syncRes.json();
+  assert.deepEqual(syncData.config.schedule.workDays, [1, 2, 3, 4, 5]);
+  assert.equal(syncData.config.schedule.startHour, 9);
+  assert.equal(syncData.config.schedule.endHour, 21);
+  assert.equal(syncData.config.schedule.slotMinutes, 45);
+  assert.equal(syncData.config.services[0].price, 47);
+  assert.ok(syncData.config.services.some((s) => s.id === 'nails-custom-test' && s.price === 39));
+
+  // Public portal on newly closed Saturday (2026-12-05 -> dow 6)
+  const pubSat = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/public-state?date=2026-12-05`),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(pubSat.status, 200);
+  const pubSatData = await pubSat.json();
+  assert.equal(pubSatData.closedOnDate, true);
+  assert.ok(pubSatData.shop.updatedAt > 0);
+  assert.ok(pubSatData.shop.services.some((s) => s.id === 'nails-custom-test' && s.price === 39));
+
+  const satBook = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: 'Sábado Cerrado',
+        clientPhone: '611223344',
+        barberId: initial.barbers[0].id,
+        serviceId: 'nails-custom-test',
+        date: '2026-12-05',
+        timeSlot: '11:00',
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(satBook.status, 400);
+  assert.equal((await satBook.json()).error, 'shop_closed_on_date');
+
+  const monBook = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: 'Clienta Lunes Temprano',
+        clientPhone: '688990011',
+        barberId: initial.barbers[0].id,
+        serviceId: 'nails-custom-test',
+        serviceName: 'Nivelación Gel Premium',
+        durationMinutes: 45,
+        date: '2026-12-07',
+        timeSlot: '09:00',
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(monBook.status, 201);
+});
+
+await test('22. Persistence: upsert_client + edit + delete_client persist in Blobs, replayOutbox skips when !pin, & deterministic QR ID', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+  enqueueOutboxAction(slug, 'update_shop_schedule', { themeId: 'rose-obsidian' }, mockStorage);
+  let fetchCount = 0;
+  const replayNoPin = await replayOutbox(slug, '', {
+    storage: mockStorage,
+    fetch: async () => {
+      fetchCount++;
+      return new Response('{}', { status: 401 });
+    },
+  });
+  assert.equal(replayNoPin.processed, 0);
+  assert.equal(replayNoPin.remaining, 1);
+  assert.equal(fetchCount, 0);
+
+  const cUp1 = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'upsert_client',
+        payload: { client: { id: 'c-beauty-1', name: 'Sofía Inicial', phone: '633112233', photo: 'data:image/jpeg;base64,XYZ' } },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(cUp1.status, 200);
+
+  const cUp2 = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'upsert_client',
+        payload: { client: { id: 'c-beauty-1', name: 'Sofía VIP Editada', phone: '633112233', photo: 'data:image/jpeg;base64,XYZ' } },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(cUp2.status, 200);
+
+  const get1 = await (
+    await syncHandler(new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`), { params: { shopSlug: slug } })
+  ).json();
+  assert.equal(get1.clients.find((c) => c.id === 'c-beauty-1')?.name, 'Sofía VIP Editada');
+
+  const cDel = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'delete_client', payload: { clientId: 'c-beauty-1' } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(cDel.status, 200);
+
+  const get2 = await (
+    await syncHandler(new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`), { params: { shopSlug: slug } })
+  ).json();
+  assert.equal(get2.clients.some((c) => c.id === 'c-beauty-1'), false);
+
+  const cfg = await getShopConfig(slug);
+  const bookQr = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: 'Elena QR Única',
+        clientPhone: '677001122',
+        barberId: cfg.barbers[0].id,
+        serviceId: cfg.services[0].id,
+        date: '2026-12-03',
+        timeSlot: '11:00',
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(bookQr.status, 201);
+  const qrAptId = (await bookQr.json()).appointment.id;
+  const appQr = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'approve', payload: { appointmentId: qrAptId } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(appQr.status, 200);
+  const appQrData = await appQr.json();
+  assert.equal(appQrData.matchedClient.id, `c-qr-${qrAptId}`);
+});
+
 console.log(`\n---------------------------------------------------------------------`);
 console.log(`Total: ${passed + failed} | Passed: ${passed} | Failed: ${failed}`);
 console.log(`---------------------------------------------------------------------\n`);

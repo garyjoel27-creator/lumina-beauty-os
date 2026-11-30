@@ -283,6 +283,7 @@ export default async function handler(request, context) {
         barbers: shop.barbers,
         services: shop.services,
         schedule: shop.schedule,
+        updatedAt: shop.updatedAt || 0,
       },
       date: targetDate,
       closedOnDate: !isDayOpen,

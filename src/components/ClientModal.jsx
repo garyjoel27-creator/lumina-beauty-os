@@ -139,6 +139,7 @@ const ClientModalForm = ({ onClose, onSave, vertical = 'nails', initialClient = 
               total: Number(bonoTotal) || 4,
               used: initialClient?.bonos?.[0]?.used || 0,
             },
+            ...(initialClient?.bonos?.slice(1) || []),
           ]
         : initialClient?.bonos || [],
       treatments: initialClient?.treatments?.length

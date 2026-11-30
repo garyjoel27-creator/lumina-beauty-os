@@ -20,6 +20,7 @@ import {
   updateShopStatus as apiUpdateShopStatus,
   updateShopConfig as apiUpdateShopConfig,
   getLocalShopsIndex,
+  getOutbox,
   getEffectiveStorage,
   SYNC_STATUS,
 } from '../lib/syncService';
@@ -204,7 +205,17 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
         if (!ok || !data || !data.success || !data.shop) return;
         setActiveShop((prev) => {
           const samePrev = prev?.slug === activeShopSlug ? prev : {};
-          const merged = { ...samePrev, ...data.shop, slug: activeShopSlug };
+          const pendingConfigEdit =
+            !isPublicRoute &&
+            typeof getOutbox === 'function' &&
+            getOutbox(activeShopSlug, storage).some((i) => i?.action === 'update_shop_schedule');
+          const localIsStrictlyNewer =
+            !isPublicRoute &&
+            Number(samePrev?.updatedAt || 0) > Number(data.shop?.updatedAt || 0);
+          const merged =
+            pendingConfigEdit || localIsStrictlyNewer
+              ? { ...data.shop, ...samePrev, slug: activeShopSlug }
+              : { ...samePrev, ...data.shop, slug: activeShopSlug };
           if (isPublicRoute) {
             delete merged.pin;
           } else {
@@ -371,6 +382,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
               }
             : {}),
           ...(Array.isArray(servicesPatch) ? { services: servicesPatch } : {}),
+          updatedAt: Date.now(),
         };
         try {
           storage.setItem(`lumina_beauty_${activeShopSlug}_config`, JSON.stringify(updated));

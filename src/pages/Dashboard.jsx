@@ -48,6 +48,7 @@ const Dashboard = () => {
     resolvedPin,
     lastSyncTime,
     updateLocalShopSchedule,
+    forceSyncNow,
   } = useShop();
   const { clients, walkInQueue, radarDueClients, addToWalkInQueue, removeFromWalkInQueue } = useClients();
 
@@ -269,14 +270,17 @@ const Dashboard = () => {
     saveLocalShopState(activeShopSlug, { appointments: nextList });
   };
 
-  const handleApproveAppointment = (apt) => {
+  const handleApproveAppointment = async (apt) => {
     soundFx.playSuccess();
     const next = appointments.map((a) =>
       a.id === apt.id ? { ...a, status: 'confirmed', holdExpiresAt: null } : a
     );
     persistAppointments(next);
     if (!apt.isDemo) {
-      dispatchSalonAction(activeShopSlug, resolvedPin, 'approve', { appointmentId: apt.id });
+      const res = await dispatchSalonAction(activeShopSlug, resolvedPin, 'approve', { appointmentId: apt.id });
+      if (res?.success && typeof forceSyncNow === 'function') {
+        forceSyncNow();
+      }
     }
   };
 
@@ -390,13 +394,17 @@ const Dashboard = () => {
       daysOpen: nextSchedule.workDays,
     };
     updateLocalShopSchedule(fullSchedule, nextServices);
-    await dispatchSalonAction(activeShopSlug, resolvedPin, 'update_shop_schedule', {
+    const res = await dispatchSalonAction(activeShopSlug, resolvedPin, 'update_shop_schedule', {
       schedule: fullSchedule,
       services: nextServices,
     });
     setIsScheduleOpen(false);
-    setScheduleToast('Horarios y tarifas guardados en la agenda y portal QR');
-    setTimeout(() => setScheduleToast(''), 3200);
+    setScheduleToast(
+      res?.success && !res?.queued
+        ? 'Horarios y tarifas guardados en la nube y en tu portal QR'
+        : 'Guardado en este dispositivo · pendiente de PIN o conexión para subir a la web QR'
+    );
+    setTimeout(() => setScheduleToast(''), 3600);
   };
 
   const handleAddWalkIn = (e) => {
@@ -945,17 +953,33 @@ const Dashboard = () => {
           {/* Lista Express Sin Cita */}
           <div id="beauty-walkin-section" className="pearl-card p-5 space-y-3">
             <h3 className="text-lg font-serif font-bold text-[#2A201D]">Lista Express Hoy ({walkInQueue.length})</h3>
-            <form onSubmit={handleAddWalkIn} className="flex gap-2">
-              <input
-                type="text"
-                value={walkInName}
-                onChange={(e) => setWalkInName(e.target.value)}
-                placeholder="Clienta sin cita..."
-                className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs"
-              />
-              <button type="submit" className="btn-editorial !py-2 !px-3 cursor-pointer shrink-0">
-                <Plus size={14} /> Añadir
-              </button>
+            <form onSubmit={handleAddWalkIn} className="space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={walkInName}
+                  onChange={(e) => setWalkInName(e.target.value)}
+                  placeholder="Clienta sin cita..."
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs"
+                />
+                <button type="submit" className="btn-editorial !py-2 !px-3 cursor-pointer shrink-0">
+                  <Plus size={14} /> Añadir
+                </button>
+              </div>
+              {services.length > 0 && (
+                <select
+                  value={walkInService}
+                  onChange={(e) => setWalkInService(e.target.value)}
+                  aria-label="Tratamiento lista express"
+                  className="w-full px-3 py-2 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs text-[#2A201D]"
+                >
+                  {services.map((s) => (
+                    <option key={s.id} value={s.name}>
+                      {s.name} ({s.price}€)
+                    </option>
+                  ))}
+                </select>
+              )}
             </form>
             {walkInQueue.length > 0 && (
               <div className="space-y-1.5">

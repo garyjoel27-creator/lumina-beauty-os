@@ -257,7 +257,7 @@ export default async function handler(request, context) {
         if (!matchedClient) {
           const isNails = shop.vertical === 'nails' || shopSlug.includes('nails');
           matchedClient = {
-            id: `c-${Date.now()}`,
+            id: `c-qr-${target.id}`,
             name: target.clientName,
             phone: target.clientPhone || target.phone,
             avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=300',

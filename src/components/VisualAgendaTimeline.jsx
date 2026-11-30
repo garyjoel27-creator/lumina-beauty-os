@@ -1,4 +1,5 @@
 import React, { useState, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Calendar,
   Plus,
@@ -441,8 +442,9 @@ const VisualAgendaTimeline = ({
       </div>
 
       {/* Bottom Sheet Centrado para Crear / Editar / Borrar Cita */}
-      {sheetOpen && (
-        <div className="fixed inset-0 z-50 bg-[#2A201D]/35 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      {sheetOpen && (() => {
+        const agendaModal = (
+        <div className="fixed inset-0 z-[90] bg-[#2A201D]/35 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full sm:max-w-md bg-[#FFFDFB] border border-[#E9D9CF] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#EFE3DB]">
               <h4 className="text-xl font-serif font-bold text-[#2A201D]">
@@ -610,7 +612,9 @@ const VisualAgendaTimeline = ({
             </form>
           </div>
         </div>
-      )}
+        );
+        return typeof document !== 'undefined' ? createPortal(agendaModal, document.body) : agendaModal;
+      })()}
     </div>
   );
 };

@@ -290,7 +290,7 @@ export async function replayOutbox(shopSlug, pin, options = {}) {
   const keys = getShopStorageKeys(shopSlug);
   const outbox = getOutbox(shopSlug, storage);
 
-  if (!fetchFn || outbox.length === 0) {
+  if (!fetchFn || !pin || outbox.length === 0) {
     return { processed: 0, remaining: outbox.length, dropped: 0 };
   }
 
@@ -462,10 +462,18 @@ export class SyncEngine {
           pendingOutbox
         );
         const mergedSales = mergeSyncedSales(data.dailySales, currentLocal.sales);
+        const hasPendingSchedule = pendingOutbox.some((i) => i?.action === 'update_shop_schedule');
+        const localCfgNewer = Number(currentLocal.config?.updatedAt || 0) > Number(data.config?.updatedAt || 0);
+        const resolvedConfig =
+          hasPendingSchedule || localCfgNewer
+            ? { ...(data.config || {}), ...(currentLocal.config || {}), pin: this.pin }
+            : data.config
+            ? { ...data.config, pin: this.pin }
+            : currentLocal.config;
         saveLocalShopState(
           this.shopSlug,
           {
-            config: data.config ? { ...data.config, pin: this.pin } : currentLocal.config,
+            config: resolvedConfig,
             appointments: mergedAppointments,
             queue: Array.isArray(data.queue) && data.queue.length > 0 ? data.queue : currentLocal.queue,
             clients: mergedClients,

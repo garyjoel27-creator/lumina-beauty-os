@@ -970,7 +970,11 @@ const ClientProfile = () => {
       <ClientModal
         isOpen={isEditOpen}
         onClose={() => setIsEditOpen(false)}
-        onSave={(payload) => updateClient(client.id, payload)}
+        onSave={(payload) => {
+          updateClient(client.id, payload);
+          soundFx.playSuccess();
+          showToastMsg('Datos de ficha actualizados y sincronizados.');
+        }}
         vertical={activeVertical}
         initialClient={client}
       />
