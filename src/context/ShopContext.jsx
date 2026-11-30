@@ -353,19 +353,24 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
   }, [initialResolvedSlug, activeShopSlug, isPublicRoute, routerLocation?.pathname, routerLocation?.search, storage, loadShopConfig]);
 
   const updateLocalShopSchedule = useCallback(
-    (schedulePatch) => {
+    (schedulePatch, servicesPatch = null) => {
       setActiveShop((prev) => {
         if (!prev) return prev;
         const updated = {
           ...prev,
-          schedule: {
-            ...(prev.schedule || {}),
-            ...schedulePatch,
-            hoursByDay: {
-              ...(prev.schedule?.hoursByDay || {}),
-              ...(schedulePatch?.hoursByDay || {}),
-            },
-          },
+          ...(schedulePatch
+            ? {
+                schedule: {
+                  ...(prev.schedule || {}),
+                  ...schedulePatch,
+                  hoursByDay: {
+                    ...(prev.schedule?.hoursByDay || {}),
+                    ...(schedulePatch?.hoursByDay || {}),
+                  },
+                },
+              }
+            : {}),
+          ...(Array.isArray(servicesPatch) ? { services: servicesPatch } : {}),
         };
         try {
           storage.setItem(`lumina_beauty_${activeShopSlug}_config`, JSON.stringify(updated));

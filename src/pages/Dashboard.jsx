@@ -20,6 +20,7 @@ import {
 import { useShop } from '../context/ShopContext';
 import { useClients } from '../context/ClientContext';
 import VisualAgendaTimeline from '../components/VisualAgendaTimeline';
+import ScheduleAndServicesModal from '../components/ScheduleAndServicesModal';
 import {
   RETAIL_COSMETICS,
   buildCustomerPortalUrl,
@@ -35,15 +36,6 @@ import {
   recordLocalDeletion,
 } from '../lib/syncService';
 import { soundFx } from '../lib/soundFx';
-
-const DAY_LABELS = [
-  { id: 1, short: 'Lun', full: 'Lunes' },
-  { id: 2, short: 'Mar', full: 'Martes' },
-  { id: 3, short: 'Mié', full: 'Miércoles' },
-  { id: 4, short: 'Jue', full: 'Jueves' },
-  { id: 5, short: 'Vie', full: 'Viernes' },
-  { id: 6, short: 'Sáb', full: 'Sábado' },
-];
 
 const Dashboard = () => {
   const outlet = useOutletContext() || {};
@@ -88,7 +80,7 @@ const Dashboard = () => {
     return () => clearInterval(t);
   }, []);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
-  const [scheduleSavedMsg, setScheduleSavedMsg] = useState(false);
+  const [scheduleToast, setScheduleToast] = useState('');
 
   // Quick charge form
   const [chargeForm, setChargeForm] = useState({
@@ -104,12 +96,6 @@ const Dashboard = () => {
   const [walkInName, setWalkInName] = useState('');
   const [walkInService, setWalkInService] = useState('');
 
-  // Schedule editor state
-  const [draftSchedule, setDraftSchedule] = useState({
-    workDays: [1, 2, 3, 4, 5, 6],
-    hoursByDay: {},
-  });
-
   const cosmeticsCatalog = isNails ? RETAIL_COSMETICS.nails : RETAIL_COSMETICS.peluqueria;
   const services = useMemo(() => activeShop?.services || [], [activeShop?.services]);
   const specialists = useMemo(() => activeShop?.barbers || [], [activeShop?.barbers]);
@@ -124,25 +110,6 @@ const Dashboard = () => {
     }));
     setWalkInService(services[0]?.name || '');
   }, [activeShopSlug, services, specialists]);
-
-  // Load draft schedule from activeShop
-  useEffect(() => {
-    const sch = activeShop?.schedule || {};
-    const hbd = sch.hoursByDay || {};
-    const nextHbd = {};
-    DAY_LABELS.forEach((d) => {
-      const existing = hbd[d.id] || hbd[String(d.id)] || {};
-      nextHbd[d.id] = {
-        openTime: existing.openTime || sch.openTime || '09:30',
-        closeTime: existing.closeTime || sch.closeTime || (d.id === 6 ? '15:00' : '19:30'),
-        closed: Boolean(existing.closed),
-      };
-    });
-    setDraftSchedule({
-      workDays: Array.isArray(sch.workDays) ? sch.workDays : [1, 2, 3, 4, 5, 6],
-      hoursByDay: nextHbd,
-    });
-  }, [activeShop]);
 
   // Load appointments, sales, and review queue per tenant
   useEffect(() => {
@@ -415,19 +382,21 @@ const Dashboard = () => {
     }
   };
 
-  const handleSaveSchedule = () => {
+  const handleSaveScheduleAndServices = async ({ schedule: nextSchedule, services: nextServices }) => {
     soundFx.playSuccess();
-    const workDays = DAY_LABELS.filter((d) => !draftSchedule.hoursByDay[d.id]?.closed).map((d) => d.id);
-    const nextSch = {
+    const fullSchedule = {
       ...(activeShop?.schedule || {}),
-      workDays,
-      daysOpen: workDays,
-      hoursByDay: draftSchedule.hoursByDay,
+      ...nextSchedule,
+      daysOpen: nextSchedule.workDays,
     };
-    updateLocalShopSchedule(nextSch);
-    dispatchSalonAction(activeShopSlug, resolvedPin, 'update_shop_schedule', { schedule: nextSch });
-    setScheduleSavedMsg(true);
-    setTimeout(() => setScheduleSavedMsg(false), 2200);
+    updateLocalShopSchedule(fullSchedule, nextServices);
+    await dispatchSalonAction(activeShopSlug, resolvedPin, 'update_shop_schedule', {
+      schedule: fullSchedule,
+      services: nextServices,
+    });
+    setIsScheduleOpen(false);
+    setScheduleToast('Horarios y tarifas guardados en la agenda y portal QR');
+    setTimeout(() => setScheduleToast(''), 3200);
   };
 
   const handleAddWalkIn = (e) => {
@@ -534,14 +503,15 @@ const Dashboard = () => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            data-testid="open-schedule-services-btn"
             onClick={() => {
               soundFx.playClick();
-              setIsScheduleOpen((v) => !v);
+              setIsScheduleOpen(true);
             }}
             className="btn-silk cursor-pointer"
           >
             <Sliders size={14} className="text-[#C87A72]" />
-            <span>Horarios L–S</span>
+            <span>Horarios y Tarifas</span>
           </button>
 
           <button
@@ -594,80 +564,21 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {/* Editor Táctil de Horarios Lunes–Sábado */}
-      {isScheduleOpen && (
-        <div className="pearl-card p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-xl font-serif font-bold text-[#2A201D]">Horario del Salón (Lunes – Sábado)</h3>
-              <p className="text-xs text-[#6E5A54]">Los cambios actualizan al instante el Portal Público QR</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleSaveSchedule}
-              className="btn-editorial cursor-pointer"
-            >
-              <Check size={15} />
-              <span>{scheduleSavedMsg ? '¡Guardado!' : 'Guardar Horario'}</span>
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {DAY_LABELS.map((d) => {
-              const cfg = draftSchedule.hoursByDay[d.id] || { openTime: '09:30', closeTime: '19:30', closed: false };
-              return (
-                <div key={d.id} className="p-3 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#2A201D]">{d.full}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraftSchedule((prev) => ({
-                          ...prev,
-                          hoursByDay: {
-                            ...prev.hoursByDay,
-                            [d.id]: { ...cfg, closed: !cfg.closed },
-                          },
-                        }))
-                      }
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full cursor-pointer ${
-                        cfg.closed ? 'bg-[#FDECEB] text-[#9E3836]' : 'bg-[#EDF5F0] text-[#366852]'
-                      }`}
-                    >
-                      {cfg.closed ? 'Cerrado' : 'Abierto'}
-                    </button>
-                  </div>
-                  {!cfg.closed && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="time"
-                        value={cfg.openTime}
-                        onChange={(e) =>
-                          setDraftSchedule((prev) => ({
-                            ...prev,
-                            hoursByDay: { ...prev.hoursByDay, [d.id]: { ...cfg, openTime: e.target.value } },
-                          }))
-                        }
-                        className="px-2 py-1.5 rounded-lg bg-white border border-[#E9D9CF] text-xs font-mono"
-                      />
-                      <input
-                        type="time"
-                        value={cfg.closeTime}
-                        onChange={(e) =>
-                          setDraftSchedule((prev) => ({
-                            ...prev,
-                            hoursByDay: { ...prev.hoursByDay, [d.id]: { ...cfg, closeTime: e.target.value } },
-                          }))
-                        }
-                        className="px-2 py-1.5 rounded-lg bg-white border border-[#E9D9CF] text-xs font-mono"
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+      {scheduleToast && (
+        <div className="px-4 py-3 rounded-2xl bg-[#EDF5F0] border border-[#BDD8C9] text-[#2B5944] text-sm font-semibold flex items-center gap-2 shadow-sm">
+          <Check size={16} />
+          <span>{scheduleToast}</span>
         </div>
       )}
+
+      {/* Modal Visual de Horarios y Carta de Precios */}
+      <ScheduleAndServicesModal
+        isOpen={isScheduleOpen}
+        shop={activeShop}
+        vertical={activeVertical}
+        onClose={() => setIsScheduleOpen(false)}
+        onSave={handleSaveScheduleAndServices}
+      />
 
       {/* Bandeja 1-Toque de Reservas QR Pendientes */}
       {pendingQr.length > 0 && (

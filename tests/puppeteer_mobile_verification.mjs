@@ -118,6 +118,35 @@ async function main() {
       await page.click('[aria-label="Cerrar modal legal"]');
       await new Promise((r) => setTimeout(r, 120));
 
+      // 1a-bis. Verify visual "Horarios y Tarifas" modal opens with both Horarios & Carta y Precios tabs and 0px overflow
+      await page.click('[data-testid="open-schedule-services-btn"]');
+      await new Promise((r) => setTimeout(r, 180));
+      const schedModalCheck = await page.evaluate(() => {
+        const modal = document.querySelector('[data-testid="schedule-services-modal"]');
+        return {
+          opened: Boolean(modal),
+          hasScheduleTab: Boolean(modal && modal.innerText.includes('Horarios')),
+          hasServicesTab: Boolean(modal && modal.innerText.includes('Carta y Precios')),
+          scrollW: document.documentElement.scrollWidth,
+          innerW: window.innerWidth,
+        };
+      });
+      check(
+        schedModalCheck.opened && schedModalCheck.hasScheduleTab && schedModalCheck.hasServicesTab && schedModalCheck.scrollW <= schedModalCheck.innerW,
+        `Visual "Horarios y Tarifas" modal opens with Horarios + Carta y Precios tabs and 0px overflow (${schedModalCheck.scrollW} <= ${schedModalCheck.innerW})`
+      );
+      await page.click('[data-testid="tab-services"]');
+      await new Promise((r) => setTimeout(r, 150));
+      const priceTabCheck = await page.evaluate(() => {
+        const modal = document.querySelector('[data-testid="schedule-services-modal"]');
+        const addBtn = modal?.querySelector('[data-testid="add-service-btn"]');
+        const inputVals = modal ? Array.from(modal.querySelectorAll('input[type="text"]')).map((i) => i.value) : [];
+        return Boolean(addBtn && inputVals.some((v) => v.includes('Uñas acrílicas')));
+      });
+      check(priceTabCheck, `Carta y Precios tab lists services & "+ Añadir nuevo tratamiento o tarifa"`);
+      await page.click('[aria-label="Cerrar horarios y tarifas"]');
+      await new Promise((r) => setTimeout(r, 120));
+
       // 1b. Switch to Peluquería & Estética WHILE on /?shop=campodonico-nails (must NOT snap back!)
       await page.evaluate(() => {
         const btns = Array.from(document.querySelectorAll('button'));
