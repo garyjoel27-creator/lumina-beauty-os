@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -14,6 +14,10 @@ import {
   Download,
   PenTool,
   ShieldAlert,
+  Camera,
+  Image as ImageIcon,
+  Share2,
+  UserCheck,
 } from 'lucide-react';
 import { useClients, getRetentionRadarAlert } from '../context/ClientContext';
 import { useShop } from '../context/ShopContext';
@@ -22,14 +26,46 @@ import PhotoCompare from '../components/PhotoCompare';
 import ClientModal from '../components/ClientModal';
 import RGPDConsentModal from '../components/RGPDConsentModal';
 import { NAIL_SHAPES, NAIL_POLISH_COLORS, COLORIMETRY_PRESETS } from '../lib/shopUtils';
+import {
+  compressImageToDataUrl,
+  compressAvatar,
+  getClientPortrait,
+  downloadOrShareBeforeAfterCard,
+} from '../lib/imageUtils';
 import { soundFx } from '../lib/soundFx';
 
 const SessionRecorderForm = ({ client, isNails, onSaveSession }) => {
-  const [newName, setNewName] = useState(isNails ? 'Relleno acrílico' : 'Retoque Color Orgánico');
+  const [newName, setNewName] = useState(
+    client?.treatment || (isNails ? 'Relleno acrílico' : 'Retoque Color Orgánico')
+  );
   const [newFormula, setNewFormula] = useState('');
   const [newNotes, setNewNotes] = useState('');
   const [newShape, setNewShape] = useState(client?.nailShape || 'Almendra');
   const [newColor, setNewColor] = useState(client?.nailColor || 'Milky White');
+  const [beforePhoto, setBeforePhoto] = useState('');
+  const [afterPhoto, setAfterPhoto] = useState('');
+  const [useAfterAsAvatar, setUseAfterAsAvatar] = useState(true);
+  const [uploadingKind, setUploadingKind] = useState('');
+
+  const beforeRef = useRef(null);
+  const afterRef = useRef(null);
+
+  const handlePhotoPick = async (kind, e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingKind(kind);
+    try {
+      const compressed = await compressImageToDataUrl(file, 1080, 0.82);
+      if (kind === 'before') setBeforePhoto(compressed);
+      else setAfterPhoto(compressed);
+      soundFx.playClick();
+    } catch {
+      // ignore
+    } finally {
+      setUploadingKind('');
+      e.target.value = '';
+    }
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -46,16 +82,21 @@ const SessionRecorderForm = ({ client, isNails, onSaveSession }) => {
       nailShape: isNails ? newShape : undefined,
       nailColor: isNails ? newColor : undefined,
       colorFormula: !isNails ? formulaText : undefined,
+      beforePhoto: beforePhoto || undefined,
+      afterPhoto: afterPhoto || undefined,
+      setAsAvatar: Boolean(afterPhoto && useAfterAsAvatar),
     });
     setNewFormula('');
     setNewNotes('');
+    setBeforePhoto('');
+    setAfterPhoto('');
   };
 
   return (
     <form onSubmit={handleSubmit} className="pearl-card p-5 space-y-3.5">
       <h3 className="text-xl font-serif font-bold text-[#2A201D] flex items-center gap-2">
         <Plus size={17} className="text-[#C87A72]" />
-        <span>Registrar Visita / Nueva Fórmula</span>
+        <span>Registrar Visita y Fotos</span>
       </h3>
 
       <input
@@ -63,7 +104,7 @@ const SessionRecorderForm = ({ client, isNails, onSaveSession }) => {
         value={newName}
         onChange={(e) => setNewName(e.target.value)}
         placeholder="Nombre del servicio"
-        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm"
+        className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D]"
       />
 
       {isNails ? (
@@ -74,7 +115,7 @@ const SessionRecorderForm = ({ client, isNails, onSaveSession }) => {
                 key={s.id}
                 type="button"
                 onClick={() => setNewShape(s.label)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer ${
                   newShape === s.label
                     ? 'bg-[#F7EAE7] border-[#C87A72] text-[#8E4742]'
                     : 'bg-white border-[#E9D9CF] text-[#6E5A54]'
@@ -91,7 +132,7 @@ const SessionRecorderForm = ({ client, isNails, onSaveSession }) => {
                 key={c.id}
                 type="button"
                 onClick={() => setNewColor(c.name)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer ${
                   newColor === c.name
                     ? 'bg-[#F7EAE7] border-[#C87A72] text-[#2A201D]'
                     : 'bg-white border-[#E9D9CF] text-[#6E5A54]'
@@ -110,7 +151,7 @@ const SessionRecorderForm = ({ client, isNails, onSaveSession }) => {
               key={p.id}
               type="button"
               onClick={() => setNewFormula(p.formula)}
-              className="px-2.5 py-1 rounded-full bg-[#FAF4EE] hover:bg-[#F7EAE7] border border-[#E9D9CF] text-[11px] font-bold text-[#4A3934] cursor-pointer"
+              className="px-2.5 py-1.5 rounded-full bg-[#FAF4EE] hover:bg-[#F7EAE7] border border-[#E9D9CF] text-xs font-semibold text-[#4A3934] cursor-pointer"
             >
               + {p.label}
             </button>
@@ -127,7 +168,7 @@ const SessionRecorderForm = ({ client, isNails, onSaveSession }) => {
             ? 'Detalles extra (ej. Refuerzo Rubber + Top Coat Glass)'
             : 'Fórmula exacta (ej. Base 7.1 + 8.3 · 20 vol · Matiz 9.21)'
         }
-        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs font-mono"
+        className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D]"
       />
 
       <input
@@ -135,8 +176,88 @@ const SessionRecorderForm = ({ client, isNails, onSaveSession }) => {
         value={newNotes}
         onChange={(e) => setNewNotes(e.target.value)}
         placeholder="Notas personales para la próxima visita..."
-        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs"
+        className="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D]"
       />
+
+      {/* Fotos directas en la sesión */}
+      <div className="p-3.5 rounded-2xl bg-[#FAF6F2] border border-[#E9D9CF] space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[#4A3934] flex items-center gap-1.5">
+            <Camera size={14} className="text-[#C87A72]" />
+            Fotos de la sesión (opcional)
+          </span>
+          {(beforePhoto || afterPhoto) && (
+            <span className="text-xs font-semibold text-[#5C8A74]">Listas para guardar</span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => beforeRef.current?.click()}
+            className="p-2.5 rounded-xl bg-white hover:bg-[#FAF4EE] border border-[#E9D9CF] flex items-center justify-center gap-2 text-xs font-semibold text-[#4A3934] cursor-pointer min-h-[44px]"
+          >
+            {beforePhoto ? (
+              <>
+                <img src={beforePhoto} alt="Antes" className="w-7 h-7 rounded-lg object-cover" />
+                <span>Cambiar Antes</span>
+              </>
+            ) : (
+              <>
+                <Camera size={15} className="text-[#9A847D]" />
+                <span>{uploadingKind === 'before' ? 'Cargando...' : 'Foto Antes'}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => afterRef.current?.click()}
+            className="p-2.5 rounded-xl bg-white hover:bg-[#FAF4EE] border border-[#C87A72]/50 flex items-center justify-center gap-2 text-xs font-semibold text-[#8E4742] cursor-pointer min-h-[44px]"
+          >
+            {afterPhoto ? (
+              <>
+                <img src={afterPhoto} alt="Después" className="w-7 h-7 rounded-lg object-cover" />
+                <span>Cambiar Después</span>
+              </>
+            ) : (
+              <>
+                <Camera size={15} className="text-[#C87A72]" />
+                <span>{uploadingKind === 'after' ? 'Cargando...' : 'Foto Después'}</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        <input
+          ref={beforeRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={(e) => handlePhotoPick('before', e)}
+          className="hidden"
+        />
+        <input
+          ref={afterRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={(e) => handlePhotoPick('after', e)}
+          className="hidden"
+        />
+
+        {afterPhoto && (
+          <label className="flex items-center gap-2 text-xs font-medium text-[#4A3934] cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={useAfterAsAvatar}
+              onChange={(e) => setUseAfterAsAvatar(e.target.checked)}
+              className="rounded border-[#C87A72] accent-[#C87A72]"
+            />
+            <span>Usar también esta foto como foto de ficha</span>
+          </label>
+        )}
+      </div>
 
       <button type="submit" className="btn-editorial cursor-pointer">
         <Check size={15} />
@@ -152,8 +273,10 @@ const ClientProfile = () => {
   const {
     clients,
     updateClient,
+    setClientPortrait,
     deleteClient,
     addTreatment,
+    addPhotoToTreatment,
     repeatLastSessionToday,
     consumeBonoSession,
   } = useClients();
@@ -167,6 +290,11 @@ const ClientProfile = () => {
   const [consentTab, setConsentTab] = useState('form');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [savedToast, setSavedToast] = useState('');
+  const [exportingCardId, setExportingCardId] = useState('');
+  const [pendingPhotoTarget, setPendingPhotoTarget] = useState(null);
+
+  const portraitInputRef = useRef(null);
+  const treatmentPhotoInputRef = useRef(null);
 
   if (!client) {
     return (
@@ -181,10 +309,88 @@ const ClientProfile = () => {
 
   const radar = getRetentionRadarAlert(client, activeVertical, Date.now(), activeShopSlug);
   const photoTreatment = client.treatments?.find((t) => t.beforePhoto && t.afterPhoto);
+  const portraitSrc = getClientPortrait(client);
+  const initials = (client.name || 'C')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join('');
 
   const showToastMsg = (msg) => {
     setSavedToast(msg);
-    setTimeout(() => setSavedToast(''), 3200);
+    setTimeout(() => setSavedToast(''), 3400);
+  };
+
+  const handlePortraitUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressAvatar(file);
+      setClientPortrait(client.id, compressed);
+      soundFx.playSuccess();
+      showToastMsg('Foto de ficha actualizada.');
+    } catch {
+      showToastMsg('No se pudo leer la imagen seleccionada.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleTriggerTreatmentPhoto = (treatmentId, kind) => {
+    setPendingPhotoTarget({ treatmentId, kind });
+    setTimeout(() => treatmentPhotoInputRef.current?.click(), 10);
+  };
+
+  const handleTreatmentPhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    const target = pendingPhotoTarget;
+    if (!file || !target) return;
+    try {
+      const compressed = await compressImageToDataUrl(file, 1080, 0.82);
+      addPhotoToTreatment(client.id, target.treatmentId, target.kind, compressed, {
+        setAsAvatar: target.kind === 'after' && !portraitSrc,
+      });
+      soundFx.playSuccess();
+      showToastMsg(
+        target.kind === 'after'
+          ? 'Foto Después guardada en el historial.'
+          : 'Foto Antes guardada en el historial.'
+      );
+    } catch {
+      showToastMsg('No se pudo procesar la foto.');
+    } finally {
+      setPendingPhotoTarget(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleExport916Card = async (treatment, preferShare = false) => {
+    if (!treatment?.beforePhoto && !treatment?.afterPhoto) return;
+    setExportingCardId(treatment.id);
+    try {
+      const res = await downloadOrShareBeforeAfterCard(
+        {
+          beforePhoto: treatment.beforePhoto,
+          afterPhoto: treatment.afterPhoto,
+          shopName: activeShop?.name || 'LUMINA Beauty',
+          instagramHandle: activeShop?.instagramSalon || '',
+          serviceName: treatment.name || client.treatment || 'Resultado Atelier',
+          formula: treatment.formula || '',
+        },
+        preferShare
+      );
+      soundFx.playSuccess();
+      showToastMsg(
+        res.shared
+          ? 'Tarjeta 9:16 compartida.'
+          : 'Tarjeta 9:16 PNG descargada lista para Stories.'
+      );
+    } catch {
+      showToastMsg('No se pudo generar la tarjeta PNG (revisa que las fotos sean locales).');
+    } finally {
+      setExportingCardId('');
+    }
   };
 
   const handleAddSession = (treatmentPayload) => {
@@ -221,10 +427,13 @@ const ClientProfile = () => {
         id: client.id,
         name: client.name,
         phone: client.phone || '',
+        instagram: client.instagram || '',
+        email: client.email || '',
         nailShape: client.nailShape || null,
         nailColor: client.nailColor || null,
         colorFormula: client.colorFormula || null,
         allergyAlert: client.allergyAlert || '',
+        customFields: client.customFields || [],
         lastVisit: client.lastVisit || '',
       },
       serviceHistory: client.treatments || [],
@@ -261,15 +470,25 @@ const ClientProfile = () => {
 
   return (
     <div className="space-y-6">
+      {/* Input oculto para subir fotos a visitas */}
+      <input
+        ref={treatmentPhotoInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleTreatmentPhotoChange}
+        className="hidden"
+      />
+
       {/* Navegación superior */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <button
           type="button"
           onClick={() => navigate('/clients')}
           className="btn-silk cursor-pointer"
         >
           <ArrowLeft size={15} />
-          <span>Directorio 3D</span>
+          <span>Directorio</span>
         </button>
 
         <div className="flex items-center gap-2">
@@ -297,27 +516,45 @@ const ClientProfile = () => {
             onClick={() => setConfirmDelete(true)}
             className="p-2.5 rounded-xl bg-[#FDECEB] border border-[#E8B2AE] text-[#9E3836] cursor-pointer"
             title="Derecho de Supresión (Eliminar ficha)"
+            aria-label="Eliminar ficha"
           >
             <Trash2 size={15} />
           </button>
         </div>
       </div>
 
-      {/* Hero Ficha */}
+      {/* Hero Ficha con Foto Clicable Directa a EMR */}
       <div className="pearl-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
-          <img
-            src={client.avatar}
-            alt={client.name}
-            className="w-18 h-18 rounded-3xl object-cover border-2 border-[#E9D9CF] shadow-sm shrink-0"
+          <button
+            type="button"
+            onClick={() => portraitInputRef.current?.click()}
+            className="relative w-18 h-18 rounded-3xl overflow-hidden border-2 border-[#E9D9CF] hover:border-[#C87A72] bg-[#F7EAE7] shadow-sm shrink-0 cursor-pointer group flex items-center justify-center"
+            title="Toca para cambiar la foto de ficha"
+          >
+            {portraitSrc ? (
+              <img src={portraitSrc} alt={client.name} className="w-full h-full object-cover" />
+            ) : (
+              <span className="text-2xl font-serif font-bold text-[#8E4742]">{initials}</span>
+            )}
+            <span className="absolute inset-x-0 bottom-0 py-0.5 bg-[#2A201D]/70 text-white text-[10px] font-semibold flex items-center justify-center gap-0.5">
+              <Camera size={11} />
+            </span>
+          </button>
+          <input
+            ref={portraitInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handlePortraitUpload}
+            className="hidden"
           />
+
           <div className="min-w-0">
             <div className="flex items-center flex-wrap gap-1.5 mb-1">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-[#C59B5F]">
-                {radar.label}
-              </span>
+              <span className="text-xs font-bold text-[#8A6732]">{radar.label}</span>
               <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${
                   client.consent?.signed
                     ? 'bg-[#EDF5F0] text-[#2B5944] border-[#BDD8C9]'
                     : 'bg-[#FFF6F2] text-[#9E3836] border-[#E8B2AE]'
@@ -327,7 +564,7 @@ const ClientProfile = () => {
               </span>
             </div>
             <h2 className="text-3xl font-serif font-bold text-[#2A201D] truncate">{client.name}</h2>
-            <p className="text-xs text-[#6E5A54] mt-0.5">{client.phone}</p>
+            <p className="text-sm text-[#6E5A54] tabular-nums mt-0.5">{client.phone || 'Sin teléfono'}</p>
           </div>
         </div>
 
@@ -342,18 +579,20 @@ const ClientProfile = () => {
             className="btn-editorial cursor-pointer"
           >
             <Sparkles size={15} />
-            <span>{isNails ? '✓ Repetir su diseño hoy' : '✓ Repetir su fórmula hoy'}</span>
+            <span>{isNails ? 'Repetir su diseño hoy' : 'Repetir su fórmula hoy'}</span>
           </button>
 
-          <a
-            href={radar.whatsappUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-4 py-2.5 rounded-xl bg-[#EDF5F0] border border-[#BDD8C9] text-[#2B5944] text-xs font-bold flex items-center gap-1.5"
-          >
-            <MessageCircle size={15} />
-            <span>WhatsApp (+34)</span>
-          </a>
+          {client.phone && (
+            <a
+              href={radar.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2.5 rounded-xl bg-[#EDF5F0] border border-[#BDD8C9] text-[#2B5944] text-xs font-bold flex items-center gap-1.5"
+            >
+              <MessageCircle size={15} />
+              <span>WhatsApp</span>
+            </a>
+          )}
         </div>
       </div>
 
@@ -364,36 +603,61 @@ const ClientProfile = () => {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Columna Izquierda: Diseño / Fórmula + Alertas + Bono VIP */}
+        {/* Columna Izquierda: Diseño / Fórmula + Alertas + Bono VIP + Antes & Después 9:16 */}
         <div className="space-y-5">
           {isNails ? (
             <div className="pearl-card p-5 space-y-3">
               <h3 className="text-lg font-serif font-bold text-[#2A201D]">Diseño de Uñas Actual</h3>
+              {client.treatment && (
+                <p className="text-sm font-semibold text-[#4A3934]">{client.treatment}</p>
+              )}
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="p-3 rounded-xl bg-[#FAF4EE] border border-[#E9D9CF] flex items-center gap-2.5">
                   <NailShapeIcon shapeName={client.nailShape} size={24} />
                   <div>
-                    <span className="text-[10px] text-[#9A847D] uppercase block">Forma</span>
-                    <span className="text-xs font-bold text-[#2A201D]">{client.nailShape || 'Almendra'}</span>
+                    <span className="text-xs text-[#6E5A54] block">Forma</span>
+                    <span className="text-sm font-bold text-[#2A201D]">{client.nailShape || 'Almendra'}</span>
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#FAF4EE] border border-[#E9D9CF] flex items-center gap-2.5">
                   <NailColorSwatch colorName={client.nailColor} size={22} />
                   <div>
-                    <span className="text-[10px] text-[#9A847D] uppercase block">Esmalte</span>
-                    <span className="text-xs font-bold text-[#2A201D]">{client.nailColor || 'Milky White'}</span>
+                    <span className="text-xs text-[#6E5A54] block">Esmalte</span>
+                    <span className="text-sm font-bold text-[#2A201D]">{client.nailColor || 'Milky White'}</span>
                   </div>
                 </div>
               </div>
+              {client.notes && (
+                <p className="text-xs text-[#6E5A54] pt-1 border-t border-[#EFE3DB]">
+                  Nota: {client.notes}
+                </p>
+              )}
             </div>
           ) : (
             <div className="pearl-card p-5 space-y-2.5">
               <h3 className="text-lg font-serif font-bold text-[#2A201D]">
-                {client.formulaType === 'cabin' ? 'Protocolo de Cabina' : 'Fórmula de Colorimetría'}
+                {client.formulaType === 'cabin' ? 'Protocolo de Cabina' : 'Fórmula Habitual'}
               </h3>
-              <p className="text-xs font-mono font-semibold text-[#2A201D] bg-[#FAF4EE] p-3 rounded-xl border border-[#E9D9CF]">
-                {client.colorFormula || client.treatments?.[0]?.formula}
+              <p className="text-sm font-semibold text-[#2A201D] bg-[#FAF4EE] p-3 rounded-xl border border-[#E9D9CF]">
+                {client.colorFormula || client.treatment || client.treatments?.[0]?.formula || 'Sin fórmula guardada aún'}
               </p>
+              {client.notes && (
+                <p className="text-xs text-[#6E5A54]">Nota: {client.notes}</p>
+              )}
+            </div>
+          )}
+
+          {Array.isArray(client.customFields) && client.customFields.length > 0 && (
+            <div className="pearl-card p-4 space-y-2">
+              <h4 className="text-sm font-serif font-bold text-[#2A201D]">Datos adicionales</h4>
+              <div className="space-y-1.5">
+                {client.customFields.map((cf, i) => (
+                  <div key={i} className="flex items-center justify-between text-xs gap-2">
+                    <span className="text-[#6E5A54] font-medium">{cf.key}:</span>
+                    <span className="text-[#2A201D] font-bold">{cf.value}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -401,9 +665,7 @@ const ClientProfile = () => {
             <div className="pearl-card p-4 bg-[#FFF6F2] border-[#F0D5C8] flex items-start gap-2.5">
               <AlertTriangle size={16} className="text-[#C87A72] shrink-0 mt-0.5" />
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#8E4742]">
-                  Alerta Sensibilidad / Cutícula
-                </p>
+                <p className="text-xs font-bold text-[#8E4742]">Alerta Sensibilidad / Alergias</p>
                 <p className="text-xs text-[#4A3934] mt-0.5">{client.allergyAlert}</p>
               </div>
             </div>
@@ -419,7 +681,7 @@ const ClientProfile = () => {
                     <Crown size={15} className="text-[#C59B5F]" />
                     {b.title}
                   </span>
-                  <span className="text-xs font-mono font-bold text-[#8A6732]">
+                  <span className="text-xs font-bold tabular-nums text-[#8A6732]">
                     {rem} / {b.total} libres
                   </span>
                 </div>
@@ -434,9 +696,12 @@ const ClientProfile = () => {
                   disabled={rem === 0}
                   onClick={() => {
                     soundFx.playClick();
-                    consumeBonoSession(client.id, b.id);
+                    const res = consumeBonoSession(client.id, b.id);
+                    if (res) {
+                      showToastMsg(`Sesión sellada en ${b.title} (${b.total - res.used} restantes).`);
+                    }
                   }}
-                  className="w-full py-2 rounded-xl bg-white hover:bg-[#FAF4EE] disabled:opacity-50 border border-[#E9D9CF] text-xs font-bold text-[#8E4742] cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-white hover:bg-[#FAF4EE] disabled:opacity-50 border border-[#E9D9CF] text-xs font-bold text-[#8E4742] cursor-pointer"
                 >
                   {rem > 0 ? 'Sellar 1 sesión del Bono VIP' : 'Bono completado ✨'}
                 </button>
@@ -445,8 +710,19 @@ const ClientProfile = () => {
           })}
 
           {photoTreatment && (
-            <div className="pearl-card p-4 space-y-2">
-              <h4 className="text-sm font-serif font-bold text-[#2A201D]">Antes &amp; Después</h4>
+            <div className="pearl-card p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-base font-serif font-bold text-[#2A201D]">Antes y Después</h4>
+                <button
+                  type="button"
+                  disabled={exportingCardId === photoTreatment.id}
+                  onClick={() => handleExport916Card(photoTreatment, false)}
+                  className="px-3 py-1.5 rounded-xl bg-[#F7EAE7] hover:bg-[#F3DFDA] border border-[#E5C5BE] text-xs font-bold text-[#8E4742] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download size={13} />
+                  <span>{exportingCardId === photoTreatment.id ? 'Creando...' : 'Tarjeta 9:16 PNG'}</span>
+                </button>
+              </div>
               <PhotoCompare
                 beforePhoto={photoTreatment.beforePhoto}
                 afterPhoto={photoTreatment.afterPhoto}
@@ -462,23 +738,23 @@ const ClientProfile = () => {
                 <span>Privacidad &amp; Derechos ARSOPOL</span>
               </h3>
               <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
                   client.consent?.signed
                     ? 'bg-[#EDF5F0] text-[#2B5944]'
                     : 'bg-[#FFF6F2] text-[#9E3836]'
                 }`}
               >
-                {client.consent?.signed ? '✅ RGPD Firmado' : '⚠️ Pendiente RGPD'}
+                {client.consent?.signed ? '✅ RGPD Firmado' : '⚠️ Pendiente'}
               </span>
             </div>
 
-            <div className="p-3 rounded-xl bg-[#FAF4EE] border border-[#E9D9CF] text-[11px] text-[#4A3934] space-y-1">
+            <div className="p-3 rounded-xl bg-[#FAF4EE] border border-[#E9D9CF] text-xs text-[#4A3934] space-y-1">
               <div className="flex justify-between">
                 <span>Firma RGPD:</span>
                 <strong className="text-[#2A201D]">{client.consent?.formattedDate || 'Pendiente'}</strong>
               </div>
               <div className="flex justify-between">
-                <span>Redes / Reels:</span>
+                <span>Redes / Galería:</span>
                 <strong>{client.consent?.permissions?.photosMarketing ? 'Autorizado' : 'No autorizado'}</strong>
               </div>
               <div className="flex justify-between">
@@ -486,7 +762,7 @@ const ClientProfile = () => {
                 <strong>{client.consent?.permissions?.whatsappReminders ? 'Autorizado' : 'No autorizado'}</strong>
               </div>
               {client.consent?.revokedAt && (
-                <p className="text-[10px] text-[#9E3836] pt-1 border-t border-[#EFE3DB]">
+                <p className="text-xs text-[#9E3836] pt-1 border-t border-[#EFE3DB]">
                   Revocado el {new Date(client.consent.revokedAt).toLocaleString('es-ES')}
                 </p>
               )}
@@ -534,14 +810,14 @@ const ClientProfile = () => {
                 </button>
               ) : (
                 <div className="p-3 rounded-xl bg-[#FDECEB] border border-[#E8B2AE] space-y-2">
-                  <p className="text-[11px] text-[#7A2D2B] leading-snug">
+                  <p className="text-xs text-[#7A2D2B] leading-snug">
                     <strong>Confirmación (Art. 17 RGPD):</strong> ¿Eliminar permanentemente los datos personales, historial y firma de <strong>{client.name}</strong>?
                   </p>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(false)}
-                      className="flex-1 py-1.5 rounded-lg bg-white border border-[#E9D9CF] text-xs font-bold text-[#4A3934] cursor-pointer"
+                      className="flex-1 py-2 rounded-lg bg-white border border-[#E9D9CF] text-xs font-bold text-[#4A3934] cursor-pointer"
                     >
                       Cancelar
                     </button>
@@ -551,7 +827,7 @@ const ClientProfile = () => {
                         deleteClient(client.id);
                         navigate('/clients');
                       }}
-                      className="flex-1 py-1.5 rounded-lg bg-[#9E3836] text-white text-xs font-bold cursor-pointer"
+                      className="flex-1 py-2 rounded-lg bg-[#9E3836] text-white text-xs font-bold cursor-pointer"
                     >
                       Confirmar Borrado
                     </button>
@@ -562,7 +838,7 @@ const ClientProfile = () => {
           </div>
         </div>
 
-        {/* Columna Derecha: Registrar Nueva Sesión + Historial */}
+        {/* Columna Derecha: Registrar Nueva Sesión + Historial con Fotos Inline y Export 9:16 */}
         <div className="lg:col-span-2 space-y-5">
           <SessionRecorderForm
             key={`${client.id}-${activeVertical}`}
@@ -577,16 +853,115 @@ const ClientProfile = () => {
               Historial de Visitas ({client.treatments?.length || 0})
             </h3>
             <div className="space-y-3">
-              {(client.treatments || []).map((t) => (
-                <div key={t.id} className="p-4 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-[#2A201D]">{t.name}</span>
-                    <span className="text-[11px] font-mono text-[#9A847D]">{t.date}</span>
+              {(client.treatments || []).map((t) => {
+                const hasPhotos = Boolean(t.beforePhoto || t.afterPhoto);
+                return (
+                  <div key={t.id} className="p-4 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[#2A201D]">{t.name}</span>
+                      <span className="text-xs font-medium tabular-nums text-[#6E5A54]">{t.date}</span>
+                    </div>
+                    {t.formula && <p className="text-xs text-[#4A3934] font-medium">{t.formula}</p>}
+                    {t.notes && <p className="text-xs italic text-[#8E4742]">“{t.notes}”</p>}
+
+                    {/* Fotos inline */}
+                    {hasPhotos && (
+                      <div className="grid grid-cols-2 gap-2.5 pt-1">
+                        {t.beforePhoto && (
+                          <div className="space-y-1.5">
+                            <div className="relative rounded-xl overflow-hidden border border-[#E9D9CF] aspect-[4/3] bg-white">
+                              <img src={t.beforePhoto} alt="Antes" className="w-full h-full object-cover" />
+                              <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#2A201D]/75 text-white text-[10px] font-bold">
+                                Antes
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setClientPortrait(client.id, t.beforePhoto);
+                                soundFx.playSuccess();
+                                showToastMsg('Foto fijada como foto de ficha.');
+                              }}
+                              className="w-full py-1.5 px-2 rounded-lg bg-white hover:bg-[#F7EAE7] border border-[#E9D9CF] text-xs font-semibold text-[#4A3934] flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <UserCheck size={12} className="text-[#C87A72]" />
+                              <span>Fijar como foto de ficha</span>
+                            </button>
+                          </div>
+                        )}
+                        {t.afterPhoto && (
+                          <div className="space-y-1.5">
+                            <div className="relative rounded-xl overflow-hidden border border-[#C87A72]/40 aspect-[4/3] bg-white">
+                              <img src={t.afterPhoto} alt="Después" className="w-full h-full object-cover" />
+                              <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#C87A72] text-white text-[10px] font-bold">
+                                Después
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setClientPortrait(client.id, t.afterPhoto);
+                                soundFx.playSuccess();
+                                showToastMsg('Foto fijada como foto de ficha.');
+                              }}
+                              className="w-full py-1.5 px-2 rounded-lg bg-white hover:bg-[#F7EAE7] border border-[#E9D9CF] text-xs font-semibold text-[#8E4742] flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <UserCheck size={12} className="text-[#C87A72]" />
+                              <span>Fijar como foto de ficha</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Acciones rápidas de foto y exportación 9:16 */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {!t.beforePhoto && (
+                        <button
+                          type="button"
+                          onClick={() => handleTriggerTreatmentPhoto(t.id, 'before')}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FAF6F2] border border-[#E9D9CF] text-xs font-semibold text-[#4A3934] flex items-center gap-1 cursor-pointer"
+                        >
+                          <ImageIcon size={12} className="text-[#9A847D]" />
+                          <span>+ Foto Antes</span>
+                        </button>
+                      )}
+                      {!t.afterPhoto && (
+                        <button
+                          type="button"
+                          onClick={() => handleTriggerTreatmentPhoto(t.id, 'after')}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#F7EAE7] border border-[#C87A72]/40 text-xs font-semibold text-[#8E4742] flex items-center gap-1 cursor-pointer"
+                        >
+                          <Camera size={12} className="text-[#C87A72]" />
+                          <span>+ Foto Después</span>
+                        </button>
+                      )}
+                      {hasPhotos && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={exportingCardId === t.id}
+                            onClick={() => handleExport916Card(t, false)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#F7EAE7] hover:bg-[#F3DFDA] border border-[#E5C5BE] text-xs font-bold text-[#8E4742] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Download size={12} />
+                            <span>{exportingCardId === t.id ? 'Creando...' : 'Descargar 9:16 PNG'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={exportingCardId === t.id}
+                            onClick={() => handleExport916Card(t, true)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FAF6F2] border border-[#E9D9CF] text-xs font-semibold text-[#4A3934] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Share2 size={12} className="text-[#C59B5F]" />
+                            <span>Compartir</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <p className="text-xs font-mono text-[#6E5A54] mt-1">{t.formula}</p>
-                  {t.notes && <p className="text-xs italic text-[#8E4742] mt-1">“{t.notes}”</p>}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

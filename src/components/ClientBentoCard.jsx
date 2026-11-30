@@ -14,6 +14,7 @@ import {
 import { NAIL_SHAPES, NAIL_POLISH_COLORS } from '../lib/shopUtils';
 import { getRetentionRadarAlert } from '../context/ClientContext';
 import { useShop } from '../context/ShopContext';
+import { getClientPortrait } from '../lib/imageUtils';
 import { soundFx } from '../lib/soundFx';
 
 export function NailShapeIcon({ shapeName = 'Almendra', size = 20 }) {
@@ -60,6 +61,13 @@ const ClientBentoCard = ({ client, vertical = 'nails', onRepeatToday }) => {
   const latest = client.treatments?.[0];
   const activeBono = client.bonos?.[0];
   const bonoRemaining = activeBono ? Math.max(0, activeBono.total - activeBono.used) : 0;
+  const portraitSrc = getClientPortrait(client);
+  const initials = (client.name || 'C')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join('');
 
   const handleFlip = (e) => {
     e.stopPropagation();
@@ -96,16 +104,24 @@ const ClientBentoCard = ({ client, vertical = 'nails', onRepeatToday }) => {
           <div>
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center space-x-3 min-w-0">
-                <img
-                  src={client.avatar}
-                  alt={client.name}
-                  className="w-13 h-13 rounded-2xl object-cover border-2 border-[#E9D9CF] shadow-sm shrink-0"
-                />
+                {portraitSrc ? (
+                  <img
+                    src={portraitSrc}
+                    alt={client.name}
+                    className="w-13 h-13 rounded-2xl object-cover border-2 border-[#E9D9CF] shadow-sm shrink-0"
+                  />
+                ) : (
+                  <div className="w-13 h-13 rounded-2xl bg-[#F7EAE7] border-2 border-[#E9D9CF] flex items-center justify-center text-base font-serif font-bold text-[#8E4742] shrink-0">
+                    {initials}
+                  </div>
+                )}
                 <div className="min-w-0">
                   <h3 className="text-lg font-serif font-bold text-[#2A201D] leading-tight truncate">
                     {client.name}
                   </h3>
-                  <p className="text-xs text-[#6E5A54] font-medium truncate">{client.phone}</p>
+                  <p className="text-xs text-[#6E5A54] font-medium tabular-nums truncate">
+                    {client.phone || 'Sin teléfono'}
+                  </p>
                 </div>
               </div>
 

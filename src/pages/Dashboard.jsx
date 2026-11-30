@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useOutletContext, Link } from 'react-router-dom';
+import { useOutletContext, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Calendar,
   Sparkles,
@@ -47,6 +47,8 @@ const DAY_LABELS = [
 
 const Dashboard = () => {
   const outlet = useOutletContext() || {};
+  const location = useLocation();
+  const navigate = useNavigate();
   const {
     activeShop,
     activeShopSlug,
@@ -63,9 +65,23 @@ const Dashboard = () => {
 
   const [appointments, setAppointments] = useState([]);
   const [dailySales, setDailySales] = useState([]);
+  const [cashierPeriod, setCashierPeriod] = useState('today'); // 'today' | 'week' | 'month'
   const [reviewQueue, setReviewQueue] = useState([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [commissionRate, setCommissionRate] = useState(50); // 50/50, 60/40, 40/60
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const quick = params.get('quick');
+    if (quick === 'walkin' || quick === 'appointment') {
+      const targetId = quick === 'walkin' ? 'beauty-walkin-section' : 'beauty-agenda-section';
+      setTimeout(() => {
+        const el = document.getElementById(targetId);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 100);
+      navigate('/', { replace: true });
+    }
+  }, [location.search, navigate]);
 
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 30000);
@@ -426,8 +442,21 @@ const Dashboard = () => {
     setWalkInName('');
   };
 
-  // Cash Close + Team Commissions Calculation (50/50, 60/40, 40/60 + 20% retail bonus)
+  // Cash Close + Team Commissions Calculation with Hoy / Semana / Mes period filter
   const cashierSummary = useMemo(() => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const filteredSales = dailySales.filter((s) => {
+      if (cashierPeriod === 'today') {
+        const sDate = s.date || (s.timestamp ? getShopLocalDateTime(activeShop, new Date(s.timestamp)).isoDate : todayIso);
+        return sDate === todayIso;
+      }
+      const ts = Number(s.timestamp) || nowMs;
+      if (cashierPeriod === 'week') return nowMs - ts <= 7 * DAY_MS;
+      if (cashierPeriod === 'month') return nowMs - ts <= 30 * DAY_MS;
+      return true;
+    });
+
     let totalServices = 0;
     let totalProducts = 0;
     let cashTotal = 0;
@@ -438,7 +467,7 @@ const Dashboard = () => {
       bySpecialist[sp.name] = { count: 0, servicesRev: 0, productsRev: 0 };
     });
 
-    dailySales.forEach((s) => {
+    filteredSales.forEach((s) => {
       const srv = Number(s.amount) || 0;
       const prd = Number(s.productAmount) || 0;
       totalServices += srv;
@@ -467,9 +496,10 @@ const Dashboard = () => {
       totalProducts,
       cashTotal,
       cardBizumTotal,
+      salesCount: filteredSales.length,
       rows,
     };
-  }, [dailySales, commissionRate, specialists]);
+  }, [dailySales, cashierPeriod, todayIso, activeShop, commissionRate, specialists]);
 
   const pendingQr = useMemo(
     () => appointments.filter((a) => a.status === 'pending'),
@@ -706,46 +736,76 @@ const Dashboard = () => {
       )}
 
       {/* Agenda Visual Táctil Booksy-Style */}
-      <VisualAgendaTimeline
-        appointments={appointments}
-        services={services}
-        specialists={specialists}
-        schedule={activeShop?.schedule}
-        selectedDate={selectedDate}
-        onChangeDate={setSelectedDate}
-        onAddAppointment={handleAddAppointment}
-        onRescheduleAppointment={handleRescheduleAppointment}
-        onDeleteAppointment={handleDeleteAppointment}
-      />
+      <div id="beauty-agenda-section">
+        <VisualAgendaTimeline
+          appointments={appointments}
+          services={services}
+          specialists={specialists}
+          schedule={activeShop?.schedule}
+          selectedDate={selectedDate}
+          onChangeDate={setSelectedDate}
+          onAddAppointment={handleAddAppointment}
+          onRescheduleAppointment={handleRescheduleAppointment}
+          onDeleteAppointment={handleDeleteAppointment}
+        />
+      </div>
 
       {/* Cierre de Caja + Comisiones del Equipo + Cosmética + Recordatorio Reseñas 5⭐ */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Cobro Rápido + Venta de Cosmética */}
         <div className="pearl-card p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xl font-serif font-bold text-[#2A201D] flex items-center gap-2">
-              <Euro size={18} className="text-[#C87A72]" />
-              <span>Caja, Comisiones &amp; Cosmética</span>
-            </h3>
-            <div className="flex items-center gap-1 bg-[#FAF4EE] p-1 rounded-xl border border-[#E9D9CF]">
-              {[
-                { rate: 50, label: '50/50' },
-                { rate: 60, label: '60/40' },
-                { rate: 40, label: '40/60' },
-              ].map((opt) => (
-                <button
-                  key={opt.rate}
-                  type="button"
-                  onClick={() => setCommissionRate(opt.rate)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
-                    commissionRate === opt.rate
-                      ? 'bg-[#C87A72] text-white'
-                      : 'text-[#6E5A54] hover:text-[#2A201D]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xl font-serif font-bold text-[#2A201D] flex items-center gap-2">
+                <Euro size={18} className="text-[#C87A72]" />
+                <span>Caja, Comisiones &amp; Cosmética</span>
+              </h3>
+              <p className="text-xs text-[#6E5A54] tabular-nums mt-0.5">
+                Total ({cashierPeriod === 'today' ? 'Hoy' : cashierPeriod === 'week' ? '7 días' : '30 días'}):{' '}
+                <strong className="text-[#2A201D]">{cashierSummary.grandTotal}€</strong> · {cashierSummary.salesCount} cobros
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1 bg-[#FAF4EE] p-1 rounded-xl border border-[#E9D9CF]">
+                {[
+                  { id: 'today', label: 'Hoy' },
+                  { id: 'week', label: 'Semana' },
+                  { id: 'month', label: 'Mes' },
+                ].map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setCashierPeriod(p.id)}
+                    className={`px-2 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                      cashierPeriod === p.id
+                        ? 'bg-[#2A201D] text-white'
+                        : 'text-[#6E5A54] hover:text-[#2A201D]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1 bg-[#FAF4EE] p-1 rounded-xl border border-[#E9D9CF]">
+                {[
+                  { rate: 50, label: '50/50' },
+                  { rate: 60, label: '60/40' },
+                  { rate: 40, label: '40/60' },
+                ].map((opt) => (
+                  <button
+                    key={opt.rate}
+                    type="button"
+                    onClick={() => setCommissionRate(opt.rate)}
+                    className={`px-2 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                      commissionRate === opt.rate
+                        ? 'bg-[#C87A72] text-white'
+                        : 'text-[#6E5A54] hover:text-[#2A201D]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -972,7 +1032,7 @@ const Dashboard = () => {
           </div>
 
           {/* Lista Express Sin Cita */}
-          <div className="pearl-card p-5 space-y-3">
+          <div id="beauty-walkin-section" className="pearl-card p-5 space-y-3">
             <h3 className="text-lg font-serif font-bold text-[#2A201D]">Lista Express Hoy ({walkInQueue.length})</h3>
             <form onSubmit={handleAddWalkIn} className="flex gap-2">
               <input

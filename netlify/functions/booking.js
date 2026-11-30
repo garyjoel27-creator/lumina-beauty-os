@@ -4,6 +4,7 @@ import {
   setShopAppointments,
   getShopQueue,
   setShopQueue,
+  getShopClients,
   normalizePhone,
   withShopLock,
 } from './lib/blobsClient.js';
@@ -270,6 +271,7 @@ export default async function handler(request, context) {
         subtitle: shop.subtitle || '',
         vertical: shop.vertical || 'nails',
         theme: shop.theme || 'quiet-luxury',
+        themeId: shop.themeId || 'silk-rose',
         address: shop.address,
         phone: shop.phone,
         logo: shop.logo,
@@ -343,6 +345,26 @@ export default async function handler(request, context) {
     const normalizedClientPhone = normalizePhone(clientPhone);
 
     if (type === 'appointment') {
+      if (normalizedClientPhone) {
+        const shopClients = await getShopClients(shopSlug);
+        const matchedClient = Array.isArray(shopClients)
+          ? shopClients.find(
+              (c) => normalizePhone(c.phone) && normalizePhone(c.phone) === normalizedClientPhone
+            )
+          : null;
+        if (matchedClient && (matchedClient.isWalkInOnly || Number(matchedClient.noShowCount || 0) >= 2)) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: 'walkin_only_client',
+              message:
+                'Tu perfil tiene reserva anticipada restringida por inasistencias previas. Por favor, contacta por WhatsApp o solicita turno presencial.',
+            }),
+            { status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+          );
+        }
+      }
+
       const { barberId, serviceId, date, timeSlot, time, notes } = body;
       const slotTime = timeSlot || time;
       if (!date || !slotTime) {

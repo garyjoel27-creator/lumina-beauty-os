@@ -11,10 +11,12 @@ import adminHandler from '../netlify/functions/admin.js';
 import {
   resetMemoryStore,
   getShopConfig,
+  setShopClients,
   getAuditLog,
   hashClientIp,
   setRateLimitState,
 } from '../netlify/functions/lib/blobsClient.js';
+import { getClientPortrait } from '../src/lib/imageUtils.js';
 import {
   BEAUTY_THEMES,
   normalizeBeautyThemeId,
@@ -805,6 +807,107 @@ await test('16. Repeat Booking Without QR: ICS Calendar Export, Local Client Rec
   const css = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
   assert.ok(css.includes('html[data-theme="obsidian-glam"]'));
   assert.ok(css.includes('html[data-theme="botanical-sage"]'));
+});
+
+await test('18. Audit V2 Parity: GET /public-state includes themeId & propagates custom themeId', async () => {
+  resetMemoryStore();
+  const res1 = await bookingHandler(
+    new Request('http://localhost/api/shops/campodonico-nails/public-state?date=2026-12-03'),
+    { params: { shopSlug: 'campodonico-nails' } }
+  );
+  assert.equal(res1.status, 200);
+  const d1 = await res1.json();
+  assert.equal(d1.shop.themeId, 'silk-rose');
+
+  const upd = await syncHandler(
+    new Request('http://localhost/api/shops/campodonico-nails/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'update_shop_schedule', payload: { themeId: 'botanical-sage' } }),
+    }),
+    { params: { shopSlug: 'campodonico-nails' } }
+  );
+  assert.equal(upd.status, 200);
+
+  const res2 = await bookingHandler(
+    new Request('http://localhost/api/shops/campodonico-nails/public-state?date=2026-12-03'),
+    { params: { shopSlug: 'campodonico-nails' } }
+  );
+  const d2 = await res2.json();
+  assert.equal(d2.shop.themeId, 'botanical-sage');
+});
+
+await test('19. Audit V2 Parity: isWalkInOnly No-Show 403 block on appointments while allowing walk-ins', async () => {
+  resetMemoryStore();
+  await setShopClients('campodonico-nails', [
+    { id: 'c-ns-1', name: 'Plantón Test', phone: '699222333', isWalkInOnly: true, noShowCount: 2 },
+  ]);
+
+  const blocked = await bookingHandler(
+    new Request('http://localhost/api/shops/campodonico-nails/booking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: 'Plantón Test',
+        clientPhone: '+34 699 222 333',
+        barberId: 'nails-master',
+        serviceId: 'cn3',
+        date: '2026-12-03',
+        timeSlot: '11:00',
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: 'campodonico-nails' } }
+  );
+  assert.equal(blocked.status, 403);
+  const blockedData = await blocked.json();
+  assert.equal(blockedData.error, 'walkin_only_client');
+
+  const walkOk = await bookingHandler(
+    new Request('http://localhost/api/shops/campodonico-nails/booking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'walkin',
+        clientName: 'Plantón Test',
+        clientPhone: '699222333',
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: 'campodonico-nails' } }
+  );
+  assert.equal(walkOk.status, 201);
+});
+
+await test('20. Audit V2 Parity: mergeSyncedClients preserves fresh local photos & getClientPortrait fallback chain', () => {
+  const now = Date.now();
+  const merged = mergeSyncedClients(
+    [{ id: 'c1', name: 'Valeria', avatar: '', updatedAt: now - 60000, treatments: [] }],
+    [
+      {
+        id: 'c1',
+        name: 'Valeria',
+        avatar: 'data:image/jpeg;base64,NEWPORTRAIT',
+        updatedAt: now - 1000,
+        treatments: [{ id: 't1', afterPhoto: 'data:image/jpeg;base64,AFTER1' }],
+      },
+      { id: 'c-new', name: 'Nueva Local', avatar: '', updatedAt: now - 500, treatments: [] },
+    ],
+    [],
+    [],
+    now
+  );
+  assert.ok(merged.some((c) => c.id === 'c-new'));
+  const c1 = merged.find((c) => c.id === 'c1');
+  assert.equal(c1.avatar, 'data:image/jpeg;base64,NEWPORTRAIT');
+  assert.equal(c1.treatments.length, 1);
+
+  assert.equal(getClientPortrait({ avatar: 'a.jpg', photo: 'b.jpg' }), 'a.jpg');
+  assert.equal(getClientPortrait({ avatar: '', photo: 'b.jpg' }), 'b.jpg');
+  assert.equal(getClientPortrait({ avatar: '', treatments: [{ afterPhoto: 'after.jpg' }] }), 'after.jpg');
+  assert.equal(getClientPortrait({ avatar: '', treatments: [{ beforePhoto: 'before.jpg' }] }), 'before.jpg');
+  assert.equal(getClientPortrait({ avatar: '', treatments: [] }), '');
 });
 
 console.log(`\n---------------------------------------------------------------------`);

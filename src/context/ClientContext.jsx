@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useShop } from './ShopContext';
 import { dispatchSalonAction, loadLocalShopState, saveLocalShopState, recordLocalDeletion } from '../lib/syncService';
 import { buildCustomerPortalUrl, buildWhatsAppUrl } from '../lib/shopUtils';
@@ -292,6 +292,8 @@ function getDemoClientsForSlug(slug) {
 export function ClientProvider({ children }) {
   const { activeShopSlug, activeVertical, resolvedPin, isPublicRoute, lastSyncTime } = useShop();
   const [clients, setClients] = useState([]);
+  const clientsRef = useRef(clients);
+  clientsRef.current = clients;
   const [walkInQueue, setWalkInQueue] = useState([]);
   const [hydratedSlug, setHydratedSlug] = useState(null);
 
@@ -333,6 +335,7 @@ export function ClientProvider({ children }) {
 
   const persistClients = useCallback(
     (nextClients) => {
+      clientsRef.current = nextClients;
       setClients(nextClients);
       saveLocalShopState(activeShopSlug, { clients: nextClients });
     },
@@ -345,29 +348,38 @@ export function ClientProvider({ children }) {
       const newClient = {
         ...clientData,
         id: clientData.id || `c-${now}`,
-        avatar:
-          clientData.avatar ||
-          'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=300',
+        avatar: clientData.avatar || clientData.photo || '',
+        photo: clientData.photo || clientData.avatar || '',
         lastVisit: clientData.lastVisit || 'Hoy',
         reliabilityScore: clientData.reliabilityScore ?? 100,
         noShowCount: clientData.noShowCount ?? 0,
         bonos: Array.isArray(clientData.bonos) ? clientData.bonos : [],
         treatments: Array.isArray(clientData.treatments) ? clientData.treatments : [],
+        customFields: Array.isArray(clientData.customFields) ? clientData.customFields : [],
+        updatedAt: now,
       };
-      const next = [newClient, ...clients];
+      const next = [newClient, ...clientsRef.current];
       persistClients(next);
       dispatchSalonAction(activeShopSlug, resolvedPin, 'upsert_client', { client: newClient });
       return newClient;
     },
-    [clients, persistClients, activeShopSlug, resolvedPin]
+    [persistClients, activeShopSlug, resolvedPin]
   );
 
   const updateClient = useCallback(
     (clientId, patch) => {
+      const now = Date.now();
       let updatedObj = null;
-      const next = clients.map((c) => {
+      const next = clientsRef.current.map((c) => {
         if (String(c.id) !== String(clientId)) return c;
-        updatedObj = { ...c, ...patch };
+        updatedObj = {
+          ...c,
+          ...patch,
+          updatedAt: now,
+        };
+        if (patch.avatar !== undefined && patch.photo === undefined) {
+          updatedObj.photo = patch.avatar;
+        }
         return updatedObj;
       });
       persistClients(next);
@@ -376,41 +388,55 @@ export function ClientProvider({ children }) {
       }
       return updatedObj;
     },
-    [clients, persistClients, activeShopSlug, resolvedPin]
+    [persistClients, activeShopSlug, resolvedPin]
+  );
+
+  const setClientPortrait = useCallback(
+    (clientId, photoDataUrl) => {
+      if (!photoDataUrl) return null;
+      return updateClient(clientId, { avatar: photoDataUrl, photo: photoDataUrl });
+    },
+    [updateClient]
   );
 
   const deleteClient = useCallback(
     (clientId) => {
-      const next = clients.filter((c) => String(c.id) !== String(clientId));
+      const next = clientsRef.current.filter((c) => String(c.id) !== String(clientId));
       recordLocalDeletion(activeShopSlug, clientId);
       persistClients(next);
       dispatchSalonAction(activeShopSlug, resolvedPin, 'delete_client', { clientId });
     },
-    [clients, persistClients, activeShopSlug, resolvedPin]
+    [persistClients, activeShopSlug, resolvedPin]
   );
 
   const addTreatment = useCallback(
     (clientId, treatmentData) => {
       const now = Date.now();
+      const { setAsAvatar = true, ...restTreatment } = treatmentData || {};
       const entry = {
-        ...treatmentData,
-        id: treatmentData.id || `t-${now}`,
+        ...restTreatment,
+        id: restTreatment.id || `t-${now}`,
         date:
-          treatmentData.date ||
+          restTreatment.date ||
           new Date(now).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }),
-        timestamp: treatmentData.timestamp || now,
+        timestamp: restTreatment.timestamp || now,
       };
       let updatedObj = null;
-      const next = clients.map((c) => {
+      const next = clientsRef.current.map((c) => {
         if (String(c.id) !== String(clientId)) return c;
+        const incomingPortrait = entry.afterPhoto || '';
+        const shouldSetPortrait = Boolean(incomingPortrait) && (setAsAvatar || (!c.avatar && !c.photo));
         updatedObj = {
           ...c,
           treatment: entry.name || c.treatment,
           nailShape: entry.nailShape || c.nailShape,
           nailColor: entry.nailColor || c.nailColor,
           colorFormula: entry.colorFormula || c.colorFormula,
+          avatar: shouldSetPortrait ? incomingPortrait : c.avatar,
+          photo: shouldSetPortrait ? incomingPortrait : c.photo,
           lastVisit: 'Hoy',
           treatments: [entry, ...(c.treatments || [])],
+          updatedAt: now,
         };
         return updatedObj;
       });
@@ -420,12 +446,44 @@ export function ClientProvider({ children }) {
       }
       return entry;
     },
-    [clients, persistClients, activeShopSlug, resolvedPin]
+    [persistClients, activeShopSlug, resolvedPin]
+  );
+
+  const addPhotoToTreatment = useCallback(
+    (clientId, treatmentId, kind, photoDataUrl, options = {}) => {
+      if (!photoDataUrl) return null;
+      const now = Date.now();
+      const field = kind === 'before' ? 'beforePhoto' : 'afterPhoto';
+      const wantAvatar =
+        options.setAsAvatar !== undefined ? Boolean(options.setAsAvatar) : field === 'afterPhoto';
+      let updatedObj = null;
+      const next = clientsRef.current.map((c) => {
+        if (String(c.id) !== String(clientId)) return c;
+        const nextTreatments = (c.treatments || []).map((t) =>
+          String(t.id) === String(treatmentId) ? { ...t, [field]: photoDataUrl } : t
+        );
+        const shouldSetAvatar = wantAvatar || (field === 'afterPhoto' && !c.avatar && !c.photo);
+        updatedObj = {
+          ...c,
+          avatar: shouldSetAvatar ? photoDataUrl : c.avatar,
+          photo: shouldSetAvatar ? photoDataUrl : c.photo,
+          treatments: nextTreatments,
+          updatedAt: now,
+        };
+        return updatedObj;
+      });
+      persistClients(next);
+      if (updatedObj) {
+        dispatchSalonAction(activeShopSlug, resolvedPin, 'upsert_client', { client: updatedObj });
+      }
+      return updatedObj;
+    },
+    [persistClients, activeShopSlug, resolvedPin]
   );
 
   const repeatLastSessionToday = useCallback(
     (clientId) => {
-      const target = clients.find((c) => String(c.id) === String(clientId));
+      const target = clientsRef.current.find((c) => String(c.id) === String(clientId));
       if (!target) return null;
       const last = target.treatments?.[0];
       return addTreatment(clientId, {
@@ -442,26 +500,37 @@ export function ClientProvider({ children }) {
         price: last?.price || 35,
       });
     },
-    [clients, addTreatment, activeVertical]
+    [addTreatment, activeVertical]
   );
 
   const consumeBonoSession = useCallback(
     (clientId, bonoId) => {
+      const target = clientsRef.current.find((c) => String(c.id) === String(clientId));
+      if (!target) return null;
+      const targetBono = (target.bonos || []).find((b) => String(b.id) === String(bonoId));
+      if (!targetBono || Number(targetBono.used || 0) >= Number(targetBono.total || 0)) {
+        return null;
+      }
+      const now = Date.now();
+      let consumedBono = null;
       let updatedObj = null;
-      const next = clients.map((c) => {
+      const next = clientsRef.current.map((c) => {
         if (String(c.id) !== String(clientId)) return c;
-        const nextBonos = (c.bonos || []).map((b) =>
-          b.id === bonoId && b.used < b.total ? { ...b, used: b.used + 1 } : b
-        );
-        updatedObj = { ...c, bonos: nextBonos };
+        const nextBonos = (c.bonos || []).map((b) => {
+          if (String(b.id) !== String(bonoId)) return b;
+          consumedBono = { ...b, used: Number(b.used || 0) + 1 };
+          return consumedBono;
+        });
+        updatedObj = { ...c, bonos: nextBonos, updatedAt: now };
         return updatedObj;
       });
       persistClients(next);
       if (updatedObj) {
         dispatchSalonAction(activeShopSlug, resolvedPin, 'upsert_client', { client: updatedObj });
       }
+      return consumedBono;
     },
-    [clients, persistClients, activeShopSlug, resolvedPin]
+    [persistClients, activeShopSlug, resolvedPin]
   );
 
   const addToWalkInQueue = useCallback(
@@ -509,8 +578,10 @@ export function ClientProvider({ children }) {
       radarDueClients,
       addClient,
       updateClient,
+      setClientPortrait,
       deleteClient,
       addTreatment,
+      addPhotoToTreatment,
       repeatLastSessionToday,
       consumeBonoSession,
       addToWalkInQueue,
@@ -523,8 +594,10 @@ export function ClientProvider({ children }) {
       radarDueClients,
       addClient,
       updateClient,
+      setClientPortrait,
       deleteClient,
       addTreatment,
+      addPhotoToTreatment,
       repeatLastSessionToday,
       consumeBonoSession,
       addToWalkInQueue,

@@ -99,21 +99,74 @@ export function mergeSyncedAppointments(remoteApts, localApts, deletedIds = [], 
   return Array.from(byId.values());
 }
 
-export function mergeSyncedClients(remoteClients, localClients, deletedIds = []) {
+export function mergeSyncedClients(remoteClients, localClients, deletedIds = [], outbox = [], now = Date.now()) {
   const deletedSet = new Set(deletedIds.map(String));
+  const pendingUpsertIds = new Set(
+    (outbox || [])
+      .filter((item) => item?.action === 'upsert_client' && item?.payload?.client?.id)
+      .map((item) => String(item.payload.client.id))
+  );
   const remoteList = Array.isArray(remoteClients) ? remoteClients : [];
   const localList = Array.isArray(localClients) ? localClients : [];
 
-  const byId = new Map();
-  for (const c of remoteList) {
-    if (!c?.id || deletedSet.has(String(c.id))) continue;
-    byId.set(String(c.id), c);
-  }
+  const localById = new Map();
   for (const c of localList) {
     if (!c?.id || deletedSet.has(String(c.id))) continue;
-    const idStr = String(c.id);
+    localById.set(String(c.id), c);
+  }
+
+  const byId = new Map();
+  for (const r of remoteList) {
+    if (!r?.id || deletedSet.has(String(r.id))) continue;
+    const idStr = String(r.id);
+    const local = localById.get(idStr);
+    if (!local) {
+      byId.set(idStr, r);
+      continue;
+    }
+
+    const localTs = Number(local.updatedAt || 0);
+    const remoteTs = Number(r.updatedAt || 0);
+    const localIsFresh = localTs > remoteTs || (localTs > 0 && now - localTs < 30000);
+    const preferLocal = pendingUpsertIds.has(idStr) || localIsFresh;
+
+    const mergedTreatments = (() => {
+      const rT = Array.isArray(r.treatments) ? r.treatments : [];
+      const lT = Array.isArray(local.treatments) ? local.treatments : [];
+      const tMap = new Map();
+      for (const t of rT) {
+        if (t?.id) tMap.set(String(t.id), t);
+      }
+      for (const t of lT) {
+        if (!t?.id) continue;
+        const prev = tMap.get(String(t.id));
+        if (!prev) {
+          tMap.set(String(t.id), t);
+        } else {
+          tMap.set(String(t.id), {
+            ...prev,
+            ...(preferLocal ? t : {}),
+            beforePhoto: t.beforePhoto || prev.beforePhoto || '',
+            afterPhoto: t.afterPhoto || prev.afterPhoto || '',
+          });
+        }
+      }
+      return Array.from(tMap.values()).sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+    })();
+
+    const base = preferLocal ? { ...r, ...local } : { ...local, ...r };
+    byId.set(idStr, {
+      ...base,
+      avatar: (preferLocal ? local.avatar || r.avatar : r.avatar || local.avatar) || '',
+      photo: (preferLocal ? local.photo || r.photo : r.photo || local.photo) || '',
+      treatments: mergedTreatments,
+      updatedAt: Math.max(localTs, remoteTs) || undefined,
+    });
+  }
+
+  for (const [idStr, local] of localById.entries()) {
     if (!byId.has(idStr)) {
-      byId.set(idStr, c);
+      byId.set(idStr, local);
     }
   }
   return Array.from(byId.values());
@@ -405,7 +458,8 @@ export class SyncEngine {
         const mergedClients = mergeSyncedClients(
           data.clients,
           currentLocal.clients,
-          deletedIds
+          deletedIds,
+          pendingOutbox
         );
         const mergedSales = mergeSyncedSales(data.dailySales, currentLocal.sales);
         saveLocalShopState(

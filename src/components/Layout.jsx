@@ -17,12 +17,19 @@ import {
   ChevronUp,
   SlidersHorizontal,
   Palette,
+  Plus,
+  MoreHorizontal,
+  UserPlus,
+  CalendarPlus,
+  Clock,
+  X,
 } from 'lucide-react';
 import WalkInKioskModal from './WalkInKioskModal';
 import CommandPalette from './CommandPalette';
 import QRPosterModal, { SalonPinLockModal } from './QRPosterModal';
 import LegalComplianceModal from './LegalComplianceModal';
 import ThemePickerModal from './ThemePickerModal';
+import ClientModal from './ClientModal';
 import { useClients } from '../context/ClientContext';
 import { useShop } from '../context/ShopContext';
 import { soundFx } from '../lib/soundFx';
@@ -62,6 +69,9 @@ const Layout = () => {
   const [isLegalOpen, setIsLegalOpen] = useState(false);
   const [isThemeOpen, setIsThemeOpen] = useState(false);
   const [showMoreTools, setShowMoreTools] = useState(false);
+  const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
+  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState(false);
+  const [isQuickClientModalOpen, setIsQuickClientModalOpen] = useState(false);
   const [wallpaperIdx, setWallpaperIdx] = useState(() => {
     try {
       const saved = localStorage.getItem('lumina_beauty_wallpaper_idx');
@@ -72,7 +82,7 @@ const Layout = () => {
     }
   });
 
-  const { clients, radarDueClients } = useClients();
+  const { clients, radarDueClients, addClient } = useClients();
   const {
     activeShop,
     activeShopSlug,
@@ -132,8 +142,8 @@ const Layout = () => {
   const starClient = clients[0];
 
   const mainNav = [
-    { path: '/', icon: LayoutDashboard, label: 'Salón Hoy' },
-    { path: '/clients', icon: Users, label: 'Clientas 3D' },
+    { path: '/', icon: LayoutDashboard, label: 'Hoy' },
+    { path: '/clients', icon: Users, label: 'Clientas' },
   ];
 
   return (
@@ -566,9 +576,10 @@ const Layout = () => {
           </div>
         </main>
 
-        {/* Barra de Navegación Inferior Móvil */}
+        {/* Barra de Navegación Inferior Móvil Diaria: Hoy · Clientas · + Nueva · Más */}
         <nav
-          className="md:hidden fixed bottom-0 left-0 right-0 bg-white/94 backdrop-blur-lg border-t border-[#E9D9CF] flex justify-around pt-2 px-2 z-40 shadow-[0_-6px_25px_rgba(74,48,42,0.08)]"
+          data-testid="mobile-bottom-nav"
+          className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-lg border-t border-[#E9D9CF] grid grid-cols-4 pt-2 px-2 z-40 shadow-[0_-6px_25px_rgba(74,48,42,0.08)]"
           style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
         >
           {mainNav.map((item) => {
@@ -578,47 +589,228 @@ const Layout = () => {
                 key={item.path}
                 to={item.path}
                 end={item.path === '/'}
-                onClick={() => soundFx.playClick()}
+                onClick={() => {
+                  soundFx.playClick();
+                  setIsQuickCreateOpen(false);
+                  setIsMobileMoreOpen(false);
+                }}
                 className={({ isActive }) => {
                   const isTabActive = isActive || (item.path === '/' && location.pathname === '/dashboard');
-                  return `flex flex-col items-center justify-center py-1.5 px-3 rounded-xl transition-all min-w-[64px] ${
+                  return `flex flex-col items-center justify-center py-1.5 rounded-xl transition-all ${
                     isTabActive ? 'text-[#B86566] font-bold' : 'text-[#6E5A54]'
                   }`;
                 }}
               >
                 <Icon size={20} />
-                <span className="text-[11px] mt-1">{item.label}</span>
+                <span className="text-xs mt-1">{item.label}</span>
               </NavLink>
             );
           })}
 
           <button
             type="button"
+            data-testid="mobile-nav-new"
             onClick={() => {
               soundFx.playClick();
-              setIsQRPosterOpen(true);
+              setIsMobileMoreOpen(false);
+              setIsQuickCreateOpen((v) => !v);
             }}
-            className="flex flex-col items-center justify-center py-1.5 px-3 rounded-xl text-[#6E5A54] hover:text-[#B86566] min-w-[64px]"
+            className="flex flex-col items-center justify-center py-1.5 rounded-xl text-[#B86566] font-bold cursor-pointer"
           >
-            <QrCode size={20} />
-            <span className="text-[11px] mt-1">Mi QR</span>
+            <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#C87A72] to-[#B86566] text-white flex items-center justify-center shadow-md -mt-1">
+              <Plus size={18} strokeWidth={2.5} />
+            </span>
+            <span className="text-xs mt-0.5">Nueva</span>
           </button>
 
           <button
             type="button"
+            data-testid="mobile-nav-more"
             onClick={() => {
               soundFx.playClick();
-              setIsKioskOpen(true);
+              setIsQuickCreateOpen(false);
+              setIsMobileMoreOpen((v) => !v);
             }}
-            className="flex flex-col items-center justify-center py-1.5 px-3 rounded-xl text-[#6E5A54] hover:text-[#B86566] min-w-[64px]"
+            className={`flex flex-col items-center justify-center py-1.5 rounded-xl transition-all cursor-pointer ${
+              isMobileMoreOpen ? 'text-[#B86566] font-bold' : 'text-[#6E5A54]'
+            }`}
           >
-            <Tv size={20} />
-            <span className="text-[11px] mt-1">Sala TV</span>
+            <MoreHorizontal size={20} />
+            <span className="text-xs mt-1">Más</span>
           </button>
         </nav>
+
+        {/* Sheet + Nueva (1 toque: Nueva Clienta / Nueva Cita / Turno Hoy) */}
+        {isQuickCreateOpen && (
+          <div
+            className="md:hidden fixed inset-0 z-50 bg-[#2A201D]/45 backdrop-blur-sm flex items-end justify-center p-3 pb-20"
+            onClick={() => setIsQuickCreateOpen(false)}
+          >
+            <div
+              className="w-full max-w-md bg-[#FFFDFB] border border-[#E9D9CF] rounded-3xl p-4 shadow-2xl space-y-2.5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-1 pb-1">
+                <span className="text-base font-serif font-bold text-[#2A201D]">Acción rápida</span>
+                <button
+                  type="button"
+                  onClick={() => setIsQuickCreateOpen(false)}
+                  className="p-1.5 rounded-xl bg-[#FAF4EE] text-[#6E5A54]"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setIsQuickCreateOpen(false);
+                  setIsQuickClientModalOpen(true);
+                }}
+                className="w-full p-3.5 rounded-2xl bg-[#F7EAE7] border border-[#E5C5BE] flex items-center gap-3 text-left cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-xl bg-[#C87A72] text-white flex items-center justify-center shrink-0">
+                  <UserPlus size={18} />
+                </span>
+                <div>
+                  <span className="text-sm font-bold text-[#2A201D] block">Nueva Clienta</span>
+                  <span className="text-xs text-[#6E5A54]">Crear ficha con 4 datos y foto</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setIsQuickCreateOpen(false);
+                  navigate('/?quick=appointment');
+                }}
+                className="w-full p-3.5 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] flex items-center gap-3 text-left cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-xl bg-[#C59B5F] text-white flex items-center justify-center shrink-0">
+                  <CalendarPlus size={18} />
+                </span>
+                <div>
+                  <span className="text-sm font-bold text-[#2A201D] block">Nueva Cita</span>
+                  <span className="text-xs text-[#6E5A54]">Ir directo a la agenda de hoy</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setIsQuickCreateOpen(false);
+                  navigate('/?quick=walkin');
+                }}
+                className="w-full p-3.5 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] flex items-center gap-3 text-left cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-xl bg-[#5C8A74] text-white flex items-center justify-center shrink-0">
+                  <Clock size={18} />
+                </span>
+                <div>
+                  <span className="text-sm font-bold text-[#2A201D] block">Turno Hoy (Sin cita)</span>
+                  <span className="text-xs text-[#6E5A54]">Anotar clienta en lista express</span>
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sheet Más (Herramientas secundarias) */}
+        {isMobileMoreOpen && (
+          <div
+            className="md:hidden fixed inset-0 z-50 bg-[#2A201D]/45 backdrop-blur-sm flex items-end justify-center p-3 pb-20"
+            onClick={() => setIsMobileMoreOpen(false)}
+          >
+            <div
+              className="w-full max-w-md bg-[#FFFDFB] border border-[#E9D9CF] rounded-3xl p-4 shadow-2xl space-y-2"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-1 pb-1">
+                <span className="text-base font-serif font-bold text-[#2A201D]">Más herramientas</span>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMoreOpen(false)}
+                  className="p-1.5 rounded-xl bg-[#FAF4EE] text-[#6E5A54]"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setIsMobileMoreOpen(false);
+                    setIsQRPosterOpen(true);
+                  }}
+                  className="p-3 rounded-2xl bg-[#F7EAE7] border border-[#E5C5BE] text-left space-y-1 cursor-pointer"
+                >
+                  <QrCode size={18} className="text-[#C87A72]" />
+                  <span className="text-xs font-bold text-[#2A201D] block">Compartir QR</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setIsMobileMoreOpen(false);
+                    setIsThemeOpen(true);
+                  }}
+                  className="p-3 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] text-left space-y-1 cursor-pointer"
+                >
+                  <Palette size={18} className="text-[#C87A72]" />
+                  <span className="text-xs font-bold text-[#2A201D] block">Estilo y Colores</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setIsMobileMoreOpen(false);
+                    setIsKioskOpen(true);
+                  }}
+                  className="p-3 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] text-left space-y-1 cursor-pointer"
+                >
+                  <Tv size={18} className="text-[#C59B5F]" />
+                  <span className="text-xs font-bold text-[#2A201D] block">Pantalla Sala TV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    handleCycleWallpaper();
+                  }}
+                  className="p-3 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] text-left space-y-1 cursor-pointer"
+                >
+                  <ImageIcon size={18} className="text-[#C87A72]" />
+                  <span className="text-xs font-bold text-[#2A201D] block truncate">{currentWallpaper.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setIsMobileMoreOpen(false);
+                    setIsLegalOpen(true);
+                  }}
+                  className="p-3 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] text-left space-y-1 cursor-pointer col-span-2 flex items-center gap-2.5"
+                >
+                  <Scale size={18} className="text-[#5C8A74]" />
+                  <span className="text-xs font-bold text-[#2A201D]">Legal, RGPD y Contrato DPA</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modales */}
+      <ClientModal
+        isOpen={isQuickClientModalOpen}
+        onClose={() => setIsQuickClientModalOpen(false)}
+        onSave={(payload) => {
+          const created = addClient(payload);
+          if (created?.id) navigate(`/clients/${created.id}`);
+        }}
+        vertical={activeVertical}
+      />
       <WalkInKioskModal isOpen={isKioskOpen} onClose={() => setIsKioskOpen(false)} />
       <CommandPalette isOpen={isCmdKOpen} onClose={() => setIsCmdKOpen(false)} />
       <QRPosterModal
