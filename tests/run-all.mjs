@@ -36,6 +36,8 @@ import {
   resolveTenantSlug,
   NAIL_SHAPES,
   NAIL_POLISH_COLORS,
+  matchClientsByQuery,
+  getActiveBarbers,
 } from '../src/lib/shopUtils.js';
 import {
   mergeSyncedAppointments,
@@ -1112,6 +1114,50 @@ await test('22. Persistence: upsert_client + edit + delete_client persist in Blo
   assert.equal(appQr.status, 200);
   const appQrData = await appQr.json();
   assert.equal(appQrData.matchedClient.id, `c-qr-${qrAptId}`);
+});
+
+await test('23. Autocomplete matchClientsByQuery & Team management (add, pause specialist across /sync, /public-state & /booking)', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  const clientsSample = [
+    { id: 'c1', name: 'Sofía Medina', phone: '+34 611 999 000' },
+    { id: 'c2', name: 'Valeria Betancor', phone: '638877945' },
+  ];
+  assert.deepEqual(matchClientsByQuery('sofia', clientsSample).map((c) => c.id), ['c1']);
+  assert.deepEqual(matchClientsByQuery('638877', clientsSample).map((c) => c.id), ['c2']);
+  assert.deepEqual(matchClientsByQuery('s', clientsSample), []);
+
+  const upd = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'update_shop_schedule',
+        payload: {
+          barbers: [
+            { id: 'nails-1', name: 'Claudia', role: 'Nail Artist', specialty: 'Acrílicas', available: false },
+            { id: 'sp-lucia', name: 'Lucía Nail Artist', role: 'Nivelación', specialty: 'Nivelación', available: true },
+          ],
+        },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(upd.status, 200);
+
+  const privSync = await (
+    await syncHandler(new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`), { params: { shopSlug: slug } })
+  ).json();
+  assert.equal(privSync.config.barbers.length, 2);
+  assert.deepEqual(getActiveBarbers(privSync.config).map((b) => b.id), ['sp-lucia']);
+
+  const pub = await (
+    await bookingHandler(
+      new Request(`http://localhost/api/shops/${slug}/public-state?date=2026-12-03`),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.deepEqual(pub.shop.barbers.map((b) => b.id), ['sp-lucia']);
 });
 
 console.log(`\n---------------------------------------------------------------------`);

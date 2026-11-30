@@ -12,6 +12,7 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { soundFx } from '../lib/soundFx';
+import { matchClientsByQuery } from '../lib/shopUtils';
 
 const PIXELS_PER_HOUR = 76;
 const STEP_MIN = 15;
@@ -80,6 +81,7 @@ function computeOverlapLayout(appointments) {
 const VisualAgendaTimeline = ({
   appointments = [],
   services = [],
+  clients = [],
   specialists = [],
   schedule = {},
   selectedDate,
@@ -98,10 +100,12 @@ const VisualAgendaTimeline = ({
   const [undoStack, setUndoStack] = useState([]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingApt, setEditingApt] = useState(null);
+  const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
   const [form, setForm] = useState({
     isBlock: false,
     clientName: '',
     clientPhone: '',
+    matchedClientId: null,
     serviceId: services[0]?.id || '',
     barberId: specialists[0]?.id || 'any',
     timeSlot: '10:00',
@@ -129,10 +133,12 @@ const VisualAgendaTimeline = ({
     soundFx.playClick();
     const firstSvc = services[0];
     setEditingApt(null);
+    setAutocompleteDismissed(false);
     setForm({
       isBlock,
       clientName: isBlock ? 'Descanso / Bloqueo' : '',
       clientPhone: '',
+      matchedClientId: null,
       serviceId: firstSvc?.id || '',
       barberId: specialists[0]?.id || 'any',
       timeSlot: slotTime,
@@ -145,10 +151,12 @@ const VisualAgendaTimeline = ({
   const openEditSheet = (apt) => {
     soundFx.playClick();
     setEditingApt(apt);
+    setAutocompleteDismissed(true);
     setForm({
       isBlock: Boolean(apt.isBlock),
       clientName: apt.clientName || '',
       clientPhone: apt.clientPhone || '',
+      matchedClientId: apt.matchedClientId || null,
       serviceId: apt.serviceId || services[0]?.id || '',
       barberId: apt.barberId || specialists[0]?.id || 'any',
       timeSlot: apt.timeSlot || apt.time || '10:00',
@@ -239,6 +247,7 @@ const VisualAgendaTimeline = ({
       isBlock: form.isBlock,
       clientName: form.isBlock ? form.clientName || 'Bloqueo de Agenda' : form.clientName || 'Clienta Salón',
       clientPhone: form.clientPhone,
+      ...(form.matchedClientId && !form.isBlock ? { matchedClientId: form.matchedClientId } : {}),
       serviceId: form.isBlock ? 'block' : matchedSvc?.id || form.serviceId,
       serviceName: form.isBlock ? 'Bloqueo / Descanso' : matchedSvc?.name || 'Tratamiento Beauty',
       price: form.isBlock ? 0 : matchedSvc?.price ?? 35,
@@ -485,19 +494,69 @@ const VisualAgendaTimeline = ({
                 </button>
               </div>
 
-              <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-[#6E5A54] block mb-1">
-                  {form.isBlock ? 'Motivo del bloqueo' : 'Nombre de la clienta'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={form.clientName}
-                  onChange={(e) => setForm((f) => ({ ...f, clientName: e.target.value }))}
-                  placeholder={form.isBlock ? 'Ej. Almuerzo / Formación' : 'Ej. Valeria Betancor'}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D]"
-                />
-              </div>
+              {(() => {
+                const queryStr = form.clientName.trim().length >= 2 ? form.clientName : form.clientPhone;
+                const suggestions =
+                  !form.isBlock && !autocompleteDismissed
+                    ? matchClientsByQuery(queryStr, clients, 5)
+                    : [];
+                return (
+                  <div className="relative">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-[#6E5A54] block mb-1">
+                      {form.isBlock ? 'Motivo del bloqueo' : 'Nombre de la clienta'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      data-testid="agenda-client-name-input"
+                      value={form.clientName}
+                      onChange={(e) => {
+                        setForm((f) => ({ ...f, clientName: e.target.value, matchedClientId: null }));
+                        setAutocompleteDismissed(false);
+                      }}
+                      placeholder={form.isBlock ? 'Ej. Almuerzo / Formación' : 'Ej. Valeria Betancor'}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D]"
+                    />
+                    {suggestions.length > 0 && (
+                      <div
+                        data-testid="client-autocomplete-list"
+                        className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl bg-[#FFFDFB] border border-[#C87A72]/60 shadow-xl overflow-hidden max-h-44 overflow-y-auto"
+                      >
+                        {suggestions.map((cl) => (
+                          <button
+                            key={cl.id}
+                            type="button"
+                            data-testid="client-suggestion-item"
+                            onClick={() => {
+                              soundFx.playClick();
+                              setForm((f) => ({
+                                ...f,
+                                clientName: cl.name,
+                                clientPhone: cl.phone || '',
+                                matchedClientId: cl.id,
+                              }));
+                              setAutocompleteDismissed(true);
+                            }}
+                            className="w-full px-3 py-2 text-left hover:bg-[#FAF4EE] border-b border-[#EFE3DB] last:border-b-0 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#2A201D] truncate">{cl.name}</p>
+                              <p className="text-[11px] text-[#B86566] truncate">
+                                {cl.treatment || cl.treatments?.[0]?.formula || 'Clienta habitual'}
+                              </p>
+                            </div>
+                            {cl.phone && (
+                              <span className="text-[11px] font-mono text-[#6E5A54] shrink-0">
+                                {cl.phone}
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {!form.isBlock && (
                 <>
@@ -507,8 +566,12 @@ const VisualAgendaTimeline = ({
                     </label>
                     <input
                       type="tel"
+                      data-testid="agenda-client-phone-input"
                       value={form.clientPhone}
-                      onChange={(e) => setForm((f) => ({ ...f, clientPhone: e.target.value }))}
+                      onChange={(e) => {
+                        setForm((f) => ({ ...f, clientPhone: e.target.value }));
+                        setAutocompleteDismissed(false);
+                      }}
                       placeholder="638 877 945"
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D]"
                     />

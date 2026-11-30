@@ -26,6 +26,7 @@ import {
   buildCustomerPortalUrl,
   buildWhatsAppUrl,
   getShopLocalDateTime,
+  getActiveBarbers,
 } from '../lib/shopUtils';
 import {
   loadLocalShopState,
@@ -99,7 +100,7 @@ const Dashboard = () => {
 
   const cosmeticsCatalog = isNails ? RETAIL_COSMETICS.nails : RETAIL_COSMETICS.peluqueria;
   const services = useMemo(() => activeShop?.services || [], [activeShop?.services]);
-  const specialists = useMemo(() => activeShop?.barbers || [], [activeShop?.barbers]);
+  const specialists = useMemo(() => getActiveBarbers(activeShop, 'Especialista'), [activeShop]);
 
   // Sync defaults when edition/shop changes
   useEffect(() => {
@@ -386,22 +387,24 @@ const Dashboard = () => {
     }
   };
 
-  const handleSaveScheduleAndServices = async ({ schedule: nextSchedule, services: nextServices }) => {
+  const handleSaveScheduleAndServices = async ({ schedule: nextSchedule, services: nextServices, barbers: nextBarbers }) => {
     soundFx.playSuccess();
     const fullSchedule = {
       ...(activeShop?.schedule || {}),
       ...nextSchedule,
       daysOpen: nextSchedule.workDays,
     };
-    updateLocalShopSchedule(fullSchedule, nextServices);
+    const hasBarbers = Array.isArray(nextBarbers) && nextBarbers.length > 0;
+    updateLocalShopSchedule(fullSchedule, nextServices, hasBarbers ? nextBarbers : null);
     const res = await dispatchSalonAction(activeShopSlug, resolvedPin, 'update_shop_schedule', {
       schedule: fullSchedule,
       services: nextServices,
+      ...(hasBarbers ? { barbers: nextBarbers } : {}),
     });
     setIsScheduleOpen(false);
     setScheduleToast(
       res?.success && !res?.queued
-        ? 'Horarios y tarifas guardados en la nube y en tu portal QR'
+        ? 'Horarios, tarifas y equipo guardados en la nube y en tu portal QR'
         : 'Guardado en este dispositivo · pendiente de PIN o conexión para subir a la web QR'
     );
     setTimeout(() => setScheduleToast(''), 3600);
@@ -659,6 +662,7 @@ const Dashboard = () => {
         <VisualAgendaTimeline
           appointments={appointments}
           services={services}
+          clients={clients}
           specialists={specialists}
           schedule={activeShop?.schedule}
           selectedDate={selectedDate}

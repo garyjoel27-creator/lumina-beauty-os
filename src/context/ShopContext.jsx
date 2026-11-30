@@ -364,7 +364,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
   }, [initialResolvedSlug, activeShopSlug, isPublicRoute, routerLocation?.pathname, routerLocation?.search, storage, loadShopConfig]);
 
   const updateLocalShopSchedule = useCallback(
-    (schedulePatch, servicesPatch = null) => {
+    (schedulePatch, servicesPatch = null, barbersPatch = null) => {
       setActiveShop((prev) => {
         if (!prev) return prev;
         const updated = {
@@ -382,6 +382,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
               }
             : {}),
           ...(Array.isArray(servicesPatch) ? { services: servicesPatch } : {}),
+          ...(Array.isArray(barbersPatch) && barbersPatch.length > 0 ? { barbers: barbersPatch } : {}),
           updatedAt: Date.now(),
         };
         try {

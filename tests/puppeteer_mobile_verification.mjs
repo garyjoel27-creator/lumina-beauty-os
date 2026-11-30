@@ -348,6 +348,11 @@ async function main() {
     try {
       const pCtx = await browser.createBrowserContext();
       const pPage = await pCtx.newPage();
+      const pPageErrors = [];
+      pPage.on('pageerror', (err) => pPageErrors.push(err.message));
+      pPage.on('console', (msg) => {
+        if (msg.type() === 'error') pPageErrors.push(msg.text());
+      });
       await pPage.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
 
       await pPage.goto(`${fsServer.baseUrl}/?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
@@ -397,6 +402,16 @@ async function main() {
       });
       await new Promise((r) => setTimeout(r, 150));
 
+      // Switch to Equipo tab and add Lucía Nail Artist
+      await pPage.click('[data-testid="tab-team"]');
+      await pPage.waitForSelector('[data-testid="add-barber-btn"]');
+      await pPage.click('[data-testid="add-barber-btn"]');
+      await pPage.waitForSelector('[data-testid="new-barber-name-input"]');
+      await pPage.type('[data-testid="new-barber-name-input"]', 'Lucía Nail Artist');
+      await pPage.type('[data-testid="new-barber-role-input"]', 'Nail Art VIP');
+      await pPage.click('[data-testid="confirm-add-barber-btn"]');
+      await new Promise((r) => setTimeout(r, 150));
+
       await pPage.click('[data-testid="save-schedule-services-btn"]');
       await new Promise((r) => setTimeout(r, 500));
 
@@ -429,16 +444,30 @@ async function main() {
         reloadedSchedule.domOn && reloadedServices.price === priceMeta.expectedPrice && reloadedServices.hasNew,
         `Full-stack reload persisted Domingo ON, edited price (${reloadedServices.price}€) & Manicura Rusa SPA`
       );
+      await pPage.click('[data-testid="tab-team"]');
+      await new Promise((r) => setTimeout(r, 150));
+      const reloadedTeamOk = await pPage.evaluate(() => {
+        const modal = document.querySelector('[data-testid="schedule-services-modal"]');
+        const names = modal ? Array.from(modal.querySelectorAll('input[aria-label^="Nombre de "]')).map((i) => i.value) : [];
+        return names.includes('Lucía Nail Artist');
+      });
+      check(reloadedTeamOk, 'Full-stack reload persisted new specialist Lucía Nail Artist in Equipo tab');
       await pPage.click('[aria-label="Cerrar horarios y tarifas"]');
       await new Promise((r) => setTimeout(r, 120));
 
-      // Verify Customer QR Portal (/r/campodonico-nails) reflects updated price & treatment
+      // Verify Customer QR Portal (/r/campodonico-nails) reflects updated price, treatment (Step 1) & specialist (Step 2)
       await pPage.goto(`${fsServer.baseUrl}/r/campodonico-nails`, { waitUntil: 'networkidle0' });
-      const pubUpdated = await pPage.evaluate((expectedPrice) => {
+      const pubStep1Updated = await pPage.evaluate((expectedPrice) => {
         const txt = document.body.innerText;
         return txt.includes('Manicura Rusa SPA') && txt.includes('34€') && txt.includes(`${expectedPrice}€`);
       }, priceMeta.expectedPrice);
-      check(pubUpdated, `Public QR portal /r/campodonico-nails shows edited price (${priceMeta.expectedPrice}€) & Manicura Rusa SPA`);
+      await pPage.evaluate(() => document.querySelector('[data-testid="booking-next-step"]')?.click());
+      await new Promise((r) => setTimeout(r, 180));
+      const pubStep2HasLucia = await pPage.evaluate(() => document.body.innerText.includes('Lucía Nail Artist'));
+      check(
+        pubStep1Updated && pubStep2HasLucia,
+        `Public QR portal /r/campodonico-nails shows edited price (${priceMeta.expectedPrice}€), Manicura Rusa SPA & Lucía Nail Artist`
+      );
 
       // Verify Clientas Create -> Reload -> Edit -> Reload -> Delete (No Resurrection) -> Reload
       await pPage.goto(`${fsServer.baseUrl}/clients?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
@@ -468,6 +497,44 @@ async function main() {
         await pPage.evaluate(() => document.body.innerText.includes('Clienta Persistencia UI')),
         'Created client survives browser reload'
       );
+
+      // Test Mejora #2: Agenda Visual Táctil autocomplete for existing clients
+      await pPage.goto(`${fsServer.baseUrl}/?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
+      await pPage.evaluate(() => {
+        const newAptBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('Nueva Cita')
+        );
+        newAptBtn?.click();
+      });
+      await pPage.waitForSelector('[data-testid="agenda-client-name-input"]');
+      await pPage.type('[data-testid="agenda-client-name-input"]', 'Persistencia');
+      await pPage.waitForSelector('[data-testid="client-suggestion-item"]');
+      await pPage.click('[data-testid="client-suggestion-item"]');
+      const beautyAuto = await pPage.evaluate(() => ({
+        name: document.querySelector('[data-testid="agenda-client-name-input"]')?.value,
+        phone: document.querySelector('[data-testid="agenda-client-phone-input"]')?.value,
+      }));
+      check(
+        beautyAuto.name === 'Clienta Persistencia UI' && beautyAuto.phone === '612887766',
+        'Beauty Agenda autocomplete auto-fills client name & WhatsApp in 1 tap'
+      );
+      await pPage.evaluate(() => {
+        const confirmBtn = Array.from(document.querySelectorAll('button[type="submit"]')).find((b) =>
+          b.textContent.includes('Confirmar en Agenda')
+        );
+        confirmBtn?.click();
+      });
+      await new Promise((r) => setTimeout(r, 450));
+      await pPage.reload({ waitUntil: 'networkidle0' });
+      await new Promise((r) => setTimeout(r, 350));
+      check(
+        await pPage.evaluate(() => document.body.innerText.includes('Clienta Persistencia UI')),
+        'Autocompleted appointment persists in Beauty Agenda after reload'
+      );
+
+      // Navigate back to /clients & open profile to edit + delete
+      await pPage.goto(`${fsServer.baseUrl}/clients?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
+      await new Promise((r) => setTimeout(r, 300));
 
       // Open profile of newly created client & edit
       await pPage.evaluate(() => {
@@ -525,6 +592,7 @@ async function main() {
           document.body.innerText.includes('Clienta Persistencia UI')
       );
       check(!stillPresent, 'Deleted client does NOT resurrect after browser reload');
+      check(pPageErrors.length === 0, `Zero runtime page/console errors in Phase B (actual: ${pPageErrors.length})`);
 
       await pPage.close();
       await pCtx.close();

@@ -11,6 +11,7 @@ import {
   Copy,
   Calendar,
   Tag,
+  Users,
 } from 'lucide-react';
 import { soundFx } from '../lib/soundFx';
 
@@ -71,14 +72,32 @@ function buildInitialServicesDraft(shop) {
   });
 }
 
+function buildInitialBarbersDraft(shop, vertical = 'nails') {
+  const defaultRole = vertical === 'nails' ? 'Nail Artist' : 'Estilista & Estética';
+  const list = Array.isArray(shop?.barbers) && shop.barbers.length > 0
+    ? shop.barbers
+    : [{ id: 's1', name: 'Especialista Titular', role: defaultRole, specialty: defaultRole, available: true }];
+  return list.map((b, idx) => ({
+    ...b,
+    id: b.id || `s-${idx + 1}`,
+    name: b.name || `Especialista ${idx + 1}`,
+    specialty: b.specialty || b.role || defaultRole,
+    available: b.available !== false,
+  }));
+}
+
 const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 'schedule', onClose, onSave }) => {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [schedule, setSchedule] = useState(() => buildInitialScheduleDraft(shop));
   const [services, setServices] = useState(() => buildInitialServicesDraft(shop));
+  const [barbers, setBarbers] = useState(() => buildInitialBarbersDraft(shop, vertical));
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('25');
   const [newDuration, setNewDuration] = useState(60);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showAddBarberForm, setShowAddBarberForm] = useState(false);
+  const [newBarberName, setNewBarberName] = useState('');
+  const [newBarberRole, setNewBarberRole] = useState('');
   const [copiedWeekdays, setCopiedWeekdays] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -176,6 +195,54 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
     setShowAddForm(false);
   };
 
+  const activeBarbersCount = barbers.filter((b) => b.available !== false).length;
+
+  const updateBarberField = (id, patch) => {
+    setBarbers((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+  };
+
+  const toggleBarberAvailable = (id) => {
+    soundFx.playClick();
+    setBarbers((prev) => {
+      const target = prev.find((b) => b.id === id);
+      const currentActive = prev.filter((b) => b.available !== false).length;
+      if (target?.available !== false && currentActive <= 1) return prev;
+      return prev.map((b) => (b.id === id ? { ...b, available: b.available === false } : b));
+    });
+  };
+
+  const removeBarber = (id) => {
+    soundFx.playClick();
+    setBarbers((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((b) => b.id !== id);
+      if (next.every((b) => b.available === false)) {
+        next[0] = { ...next[0], available: true };
+      }
+      return next;
+    });
+  };
+
+  const handleAddBarber = (e) => {
+    e.preventDefault();
+    if (!newBarberName.trim()) return;
+    soundFx.playSuccess();
+    const spec = newBarberRole.trim() || (vertical === 'nails' ? 'Nail Artist' : 'Estilista & Estética');
+    setBarbers((prev) => [
+      ...prev,
+      {
+        id: `sp-${Date.now().toString(36)}`,
+        name: newBarberName.trim(),
+        role: spec,
+        specialty: spec,
+        available: true,
+      },
+    ]);
+    setNewBarberName('');
+    setNewBarberRole('');
+    setShowAddBarberForm(false);
+  };
+
   const handleConfirmSave = async () => {
     soundFx.playSuccess();
     setSaving(true);
@@ -220,7 +287,24 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
             durationMinutes: Math.max(15, Number(rest.durationMinutes) || 30),
           };
         });
-      await onSave({ schedule: cleanSchedule, services: cleanServices });
+      const defaultRole = vertical === 'nails' ? 'Nail Artist' : 'Estilista & Estética';
+      const sanitizedBarbers = barbers
+        .filter((b) => String(b.name || '').trim())
+        .map((b) => ({
+          ...b,
+          name: String(b.name).trim(),
+          role: String(b.specialty || b.role || defaultRole).trim(),
+          specialty: String(b.specialty || b.role || defaultRole).trim(),
+          available: b.available !== false,
+        }));
+      if (sanitizedBarbers.length > 0 && sanitizedBarbers.every((b) => b.available === false)) {
+        sanitizedBarbers[0].available = true;
+      }
+      await onSave({
+        schedule: cleanSchedule,
+        services: cleanServices,
+        ...(sanitizedBarbers.length > 0 ? { barbers: sanitizedBarbers } : {}),
+      });
       onClose();
     } finally {
       setSaving(false);
@@ -253,8 +337,8 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
           </button>
         </div>
 
-        {/* 2 Pestañas Visuales */}
-        <div className="p-2.5 bg-white border-b border-[#EFE3DB] grid grid-cols-2 gap-2">
+        {/* 3 Pestañas Visuales */}
+        <div className="p-2.5 bg-white border-b border-[#EFE3DB] grid grid-cols-3 gap-1.5">
           <button
             type="button"
             data-testid="tab-schedule"
@@ -262,14 +346,14 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
               soundFx.playClick();
               setActiveTab('schedule');
             }}
-            className={`py-2.5 px-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
+            className={`py-2 px-1.5 sm:px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all text-center leading-tight ${
               activeTab === 'schedule'
                 ? 'bg-gradient-to-r from-[#C87A72] to-[#B86566] text-white shadow-sm'
                 : 'bg-[#FAF4EE] text-[#4A3934]'
             }`}
           >
-            <Calendar size={16} />
-            <span>Horarios ({schedule.workDays.length}d)</span>
+            <Calendar size={14} className="shrink-0" />
+            <span className="truncate">Horarios ({schedule.workDays.length}d)</span>
           </button>
           <button
             type="button"
@@ -278,14 +362,30 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
               soundFx.playClick();
               setActiveTab('services');
             }}
-            className={`py-2.5 px-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
+            className={`py-2 px-1.5 sm:px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all text-center leading-tight ${
               activeTab === 'services'
                 ? 'bg-gradient-to-r from-[#C87A72] to-[#B86566] text-white shadow-sm'
                 : 'bg-[#FAF4EE] text-[#4A3934]'
             }`}
           >
-            <Tag size={16} />
-            <span>Carta y Precios ({services.length})</span>
+            <Tag size={14} className="shrink-0" />
+            <span className="truncate">Carta y Precios ({services.length})</span>
+          </button>
+          <button
+            type="button"
+            data-testid="tab-team"
+            onClick={() => {
+              soundFx.playClick();
+              setActiveTab('team');
+            }}
+            className={`py-2 px-1.5 sm:px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all text-center leading-tight ${
+              activeTab === 'team'
+                ? 'bg-gradient-to-r from-[#C87A72] to-[#B86566] text-white shadow-sm'
+                : 'bg-[#FAF4EE] text-[#4A3934]'
+            }`}
+          >
+            <Users size={14} className="shrink-0" />
+            <span className="truncate">Equipo ({activeBarbersCount})</span>
           </button>
         </div>
 
@@ -398,7 +498,7 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
                 </div>
               </div>
             </>
-          ) : (
+          ) : activeTab === 'services' ? (
             <>
               {!showAddForm ? (
                 <button
@@ -563,6 +663,131 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
                     </div>
                   </div>
                 ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-[#6E5A54]">
+                Gestiona tus especialistas o cabinas activas. Al guardar se actualizan tu Agenda, Caja y Portal QR.
+              </p>
+
+              {!showAddBarberForm ? (
+                <button
+                  type="button"
+                  data-testid="add-barber-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setShowAddBarberForm(true);
+                  }}
+                  className="w-full py-3 px-4 rounded-2xl bg-[#F7EAE7] hover:bg-[#F3DFDA] border border-dashed border-[#C87A72] text-sm font-bold text-[#8E4742] flex items-center justify-center gap-2 cursor-pointer transition-all"
+                >
+                  <Plus size={17} />
+                  <span>Añadir especialista o cabina</span>
+                </button>
+              ) : (
+                <form
+                  onSubmit={handleAddBarber}
+                  className="p-4 rounded-2xl bg-white border border-[#C87A72]/60 space-y-3"
+                >
+                  <p className="text-sm font-bold text-[#8E4742]">Nueva especialista o cabina</p>
+                  <input
+                    type="text"
+                    required
+                    data-testid="new-barber-name-input"
+                    value={newBarberName}
+                    onChange={(e) => setNewBarberName(e.target.value)}
+                    placeholder={vertical === 'nails' ? 'Ej. Lucía · Cabina 2' : 'Ej. Sofía · Colorimetría'}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-base text-[#2A201D]"
+                  />
+                  <input
+                    type="text"
+                    data-testid="new-barber-role-input"
+                    value={newBarberRole}
+                    onChange={(e) => setNewBarberRole(e.target.value)}
+                    placeholder="Especialidad (ej. Acrílicas, Nivelación)"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#4A3934]"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddBarberForm(false)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold text-[#6E5A54] cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      data-testid="confirm-add-barber-btn"
+                      className="btn-editorial py-2 px-4 cursor-pointer"
+                    >
+                      Añadir al equipo
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="space-y-3">
+                {barbers.map((b, idx) => {
+                  const isActive = b.available !== false;
+                  const canPause = !isActive || activeBarbersCount > 1;
+                  return (
+                    <div
+                      key={b.id}
+                      data-testid={`barber-row-${b.id}`}
+                      className={`p-4 rounded-2xl bg-white border space-y-2.5 ${
+                        isActive ? 'border-[#E9D9CF]' : 'border-[#DFC79C] opacity-80'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#8E4742] uppercase tracking-wider shrink-0">
+                          Cabina {idx + 1}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`toggle-barber-${b.id}`}
+                            disabled={!canPause}
+                            onClick={() => toggleBarberAvailable(b.id)}
+                            title={canPause ? (isActive ? 'Pausar temporalmente' : 'Reactivar en agenda') : 'Debe quedar al menos 1 especialista activa'}
+                            className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                              isActive
+                                ? 'bg-[#ECF5EF] text-[#2B5944] border-[#BDD8C9]'
+                                : 'bg-[#F6EFE3] text-[#7A5A28] border-[#DFC79C]'
+                            }`}
+                          >
+                            {isActive ? 'Activa' : 'En pausa'}
+                          </button>
+                          {barbers.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeBarber(b.id)}
+                              aria-label={`Eliminar ${b.name}`}
+                              className="p-1.5 rounded-lg text-[#9A847D] hover:text-[#9E3836] hover:bg-[#FDECEB] cursor-pointer shrink-0"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        aria-label={`Nombre de ${b.name}`}
+                        value={b.name}
+                        onChange={(e) => updateBarberField(b.id, { name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm sm:text-base font-bold text-[#2A201D] focus:border-[#C87A72] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Especialidad de ${b.name}`}
+                        value={b.specialty || b.role || ''}
+                        onChange={(e) => updateBarberField(b.id, { specialty: e.target.value, role: e.target.value })}
+                        placeholder="Especialidad..."
+                        className="w-full px-3 py-1.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs text-[#6E5A54] focus:border-[#C87A72] focus:outline-none"
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </>
           )}

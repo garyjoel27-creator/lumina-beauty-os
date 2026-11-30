@@ -217,10 +217,12 @@ export default async function handler(request, context) {
     }
 
     const timeSlots = isDayOpen ? generateTimeSlots(dayOpenTime, dayCloseTime, defaultStep) : [];
-    const specialists =
+    const configuredSpecialists =
       Array.isArray(shop.barbers) && shop.barbers.length > 0
         ? shop.barbers
         : [{ id: 's1', name: 'Especialista Titular' }];
+    const activeSpecialists = configuredSpecialists.filter((sp) => sp && sp.available !== false);
+    const specialists = activeSpecialists.length > 0 ? activeSpecialists : configuredSpecialists;
 
     const availability = timeSlots.map((time) => {
       const slotStart = getScheduleMinutes(time, 0);
@@ -280,7 +282,7 @@ export default async function handler(request, context) {
         description: shop.description || '',
         instagramSalon: shop.instagramSalon || '',
         googleReviewUrl: shop.googleReviewUrl || '',
-        barbers: shop.barbers,
+        barbers: specialists,
         services: shop.services,
         schedule: shop.schedule,
         updatedAt: shop.updatedAt || 0,
@@ -436,10 +438,12 @@ export default async function handler(request, context) {
       return await withShopLock(shopSlug, async () => {
         const appointments = await getShopAppointments(shopSlug);
         const now = Date.now();
-        const specialists =
+        const configuredSpecialists =
           Array.isArray(shop.barbers) && shop.barbers.length > 0
             ? shop.barbers
             : [{ id: 's1', name: 'Especialista' }];
+        const activeSpecialists = configuredSpecialists.filter((sp) => sp && sp.available !== false);
+        const specialists = activeSpecialists.length > 0 ? activeSpecialists : configuredSpecialists;
 
         const reqStart = slotMinutes;
         const reqEnd = slotMinutes + durationMinutes;

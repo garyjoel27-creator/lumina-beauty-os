@@ -36,6 +36,7 @@ import {
   normalizeBeautyThemeId,
   normalizeShopSlug,
   savePublicClientProfile,
+  getActiveBarbers,
 } from '../lib/shopUtils';
 
 const CATEGORY_LABELS = {
@@ -97,7 +98,7 @@ const PublicBookingView = () => {
   const [nowMs] = useState(() => Date.now());
 
   const services = useMemo(() => shop?.services || [], [shop?.services]);
-  const specialists = useMemo(() => shop?.barbers || [], [shop?.barbers]);
+  const specialists = useMemo(() => getActiveBarbers(shop, 'Especialista Titular'), [shop]);
   const upcomingDates = useMemo(() => getNextOpenDates(shop, nowMs, 10), [shop, nowMs]);
 
   const [bookingMode, setBookingMode] = useState('appointment'); // appointment | walkin
