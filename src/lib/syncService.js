@@ -341,7 +341,7 @@ export class SyncEngine {
   constructor(options = {}) {
     this.shopSlug = options.shopSlug || 'campodonico-nails';
     this.pin = options.pin || '';
-    this.pollIntervalMs = options.pollIntervalMs || 15000;
+    this.pollIntervalMs = options.pollIntervalMs || 20000;
     this.storage = getEffectiveStorage(options.storage);
     this.fetch = options.fetch || (typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null);
     this.apiBase = options.apiBase || '';
@@ -349,11 +349,18 @@ export class SyncEngine {
     this.timer = null;
     this.destroyed = false;
     this.authPaused = false;
+    this.lastEtag = null;
+    this._hasEmittedOnce = false;
     this.listeners = { status: [], data: [], outbox: [], error: [], auth: [] };
     this._onlineHandler = () => {
       if (!this.authPaused) this.forceSync();
     };
     this._offlineHandler = () => this._setStatus(SYNC_STATUS.OFFLINE);
+    this._visibilityHandler = () => {
+      if (!this.authPaused && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        this.forceSync();
+      }
+    };
   }
 
   on(event, cb) {
@@ -387,9 +394,14 @@ export class SyncEngine {
       window.addEventListener('online', this._onlineHandler);
       window.addEventListener('offline', this._offlineHandler);
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._visibilityHandler);
+    }
     this.forceSync();
     this.timer = setInterval(() => {
-      if (!this.authPaused) this.forceSync();
+      if (this.authPaused) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      this.forceSync();
     }, this.pollIntervalMs);
   }
 
@@ -397,6 +409,8 @@ export class SyncEngine {
     this.shopSlug = newSlug;
     this.pin = newPin;
     this.authPaused = false;
+    this.lastEtag = null;
+    this._hasEmittedOnce = false;
     this.forceSync();
   }
 
@@ -421,15 +435,33 @@ export class SyncEngine {
         apiBase: this.apiBase,
       });
       this._emit('outbox', getOutbox(this.shopSlug, this.storage));
-      void replayRes;
+
+      const reqHeaders = {
+        'x-shop-pin': String(this.pin),
+        Accept: 'application/json',
+      };
+      if (this.lastEtag && !(replayRes?.processed > 0)) {
+        reqHeaders['If-None-Match'] = String(this.lastEtag);
+      }
 
       const res = await this.fetch(`${this.apiBase}/api/shops/${encodeURIComponent(this.shopSlug)}/sync`, {
         method: 'GET',
-        headers: {
-          'x-shop-pin': String(this.pin),
-          Accept: 'application/json',
-        },
+        headers: reqHeaders,
       });
+
+      const responseEtag = res.headers?.get?.('etag') || null;
+      if (res.status === 304) {
+        if (responseEtag) this.lastEtag = responseEtag;
+        this.authPaused = false;
+        this._emit('auth', false);
+        this._setStatus(SYNC_STATUS.ONLINE);
+        if (!this._hasEmittedOnce) {
+          const localSnap = loadLocalShopState(this.shopSlug, this.storage);
+          this._emit('data', { success: true, ...localSnap });
+          this._hasEmittedOnce = true;
+        }
+        return { success: true, notModified: true, etag: this.lastEtag };
+      }
 
       if (res.status === 401 || res.status === 403 || res.status === 429) {
         this.authPaused = true;
@@ -442,6 +474,7 @@ export class SyncEngine {
         return null;
       }
 
+      if (responseEtag) this.lastEtag = responseEtag;
       const data = await res.json();
       if (data && data.success) {
         this.authPaused = false;
@@ -484,6 +517,7 @@ export class SyncEngine {
         );
         this._setStatus(SYNC_STATUS.ONLINE);
         this._emit('data', data);
+        this._hasEmittedOnce = true;
         return data;
       }
       return null;
@@ -499,6 +533,9 @@ export class SyncEngine {
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this._onlineHandler);
       window.removeEventListener('offline', this._offlineHandler);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._visibilityHandler);
     }
   }
 }
@@ -523,13 +560,140 @@ export async function dispatchSalonAction(shopSlug, pin, action, payload, option
       body: JSON.stringify({ action, payload }),
     });
     if (res.ok) {
-      return await res.json();
+      const data = await res.json();
+      if (action === 'upsert_client' && data?.client?.id) {
+        const local = loadLocalShopState(shopSlug, storage);
+        const updatedClients = (local.clients || []).map((c) =>
+          String(c.id) === String(data.client.id) ? { ...c, ...data.client } : c
+        );
+        saveLocalShopState(shopSlug, { clients: updatedClients }, storage);
+      }
+      return data;
     }
     enqueueOutboxAction(shopSlug, action, payload, storage);
     return { success: false, queued: true, status: res.status };
   } catch {
     enqueueOutboxAction(shopSlug, action, payload, storage);
     return { success: true, queued: true, offline: true };
+  }
+}
+
+export async function verifyOwnerPin(shopSlug, ownerPin, staffPin, options = {}) {
+  const storage = getEffectiveStorage(options.storage);
+  const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+  const apiBase = options.apiBase || '';
+  const cleanOwnerPin = String(ownerPin || '').trim();
+  if (!/^\d{4}$/.test(cleanOwnerPin)) {
+    return { success: false, error: 'Introduce un PIN de 4 dígitos.' };
+  }
+
+  if (fetchFn && staffPin && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    try {
+      const res = await fetchFn(`${apiBase}/api/shops/${encodeURIComponent(shopSlug)}/sync`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-shop-pin': String(staffPin),
+        },
+        body: JSON.stringify({ action: 'verify_owner_pin', payload: { ownerPin: cleanOwnerPin } }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        return { success: true, hasCustomOwnerPin: Boolean(data.hasCustomOwnerPin) };
+      }
+      return {
+        success: false,
+        status: res.status,
+        error: data?.message || (res.status === 429 ? 'Demasiados intentos en Caja. Espera 15 min.' : 'PIN de caja incorrecto.'),
+      };
+    } catch {
+      // offline fallback when fetch throws
+    }
+  }
+
+  const localState = loadLocalShopState(shopSlug, storage);
+  const expected = String(localState?.config?.ownerPin || localState?.config?.pin || staffPin || '');
+  if (expected && cleanOwnerPin === expected) {
+    return { success: true, offline: true };
+  }
+  return { success: false, error: 'PIN de caja incorrecto.' };
+}
+
+export async function updateOwnerPin(shopSlug, currentOwnerPin, newOwnerPin, staffPin, options = {}) {
+  const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+  const apiBase = options.apiBase || '';
+  if (!fetchFn || !staffPin || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return { success: false, error: 'Se requiere conexión activa para cambiar el PIN privado de caja.' };
+  }
+  try {
+    const res = await fetchFn(`${apiBase}/api/shops/${encodeURIComponent(shopSlug)}/sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-shop-pin': String(staffPin),
+      },
+      body: JSON.stringify({
+        action: 'update_owner_pin',
+        payload: {
+          currentOwnerPin: String(currentOwnerPin || '').trim(),
+          newOwnerPin: String(newOwnerPin || '').trim(),
+        },
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.success) return data;
+    return { success: false, status: res.status, error: data?.message || 'No se pudo actualizar el PIN de caja.' };
+  } catch {
+    return { success: false, error: 'Error de red al guardar el PIN de caja.' };
+  }
+}
+
+export async function listCloudBackups(shopSlug, ownerPin, staffPin, options = {}) {
+  const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+  const apiBase = options.apiBase || '';
+  if (!fetchFn || !staffPin || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return { success: false, backups: [], error: 'Sin conexión para consultar copias en la nube.' };
+  }
+  try {
+    const res = await fetchFn(`${apiBase}/api/shops/${encodeURIComponent(shopSlug)}/sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-shop-pin': String(staffPin),
+      },
+      body: JSON.stringify({ action: 'list_backups', payload: { ownerPin: String(ownerPin || '') } }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.success) return data;
+    return { success: false, backups: [], status: res.status, error: data?.message || 'Error al listar copias.' };
+  } catch {
+    return { success: false, backups: [], error: 'Error de red al listar copias.' };
+  }
+}
+
+export async function restoreCloudBackup(shopSlug, dateKey, ownerPin, staffPin, options = {}) {
+  const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+  const apiBase = options.apiBase || '';
+  if (!fetchFn || !staffPin || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return { success: false, error: 'Se requiere conexión para restaurar copias en la nube.' };
+  }
+  try {
+    const res = await fetchFn(`${apiBase}/api/shops/${encodeURIComponent(shopSlug)}/sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-shop-pin': String(staffPin),
+      },
+      body: JSON.stringify({
+        action: 'restore_backup',
+        payload: { date: dateKey, ownerPin: String(ownerPin || '') },
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.success) return data;
+    return { success: false, status: res.status, error: data?.message || 'Error al restaurar copia.' };
+  } catch {
+    return { success: false, error: 'Error de red al restaurar copia.' };
   }
 }
 
@@ -585,7 +749,9 @@ export function saveLocalShopsIndex(shops, customStorage) {
   }
 }
 
-export async function fetchAdminShops(adminKey, options = {}) {
+export async function fetchAdminShops(adminKey = '', options = {}) {
+  const cleanKey = String(adminKey || '').trim();
+  if (!cleanKey) return { success: false, error: 'Clave maestra requerida', status: 401 };
   const storage = getEffectiveStorage(options.storage);
   const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
   const apiBase = options.apiBase || '';
@@ -593,21 +759,25 @@ export async function fetchAdminShops(adminKey, options = {}) {
   try {
     const res = await fetchFn(`${apiBase}/api/admin/shops`, {
       method: 'GET',
-      headers: { 'x-admin-key': adminKey, Accept: 'application/json' },
+      headers: { 'x-admin-key': cleanKey, Accept: 'application/json' },
     });
     const data = await res.json().catch(() => null);
     if (res.ok && data?.success && Array.isArray(data.shops)) {
       saveLocalShopsIndex(data.shops, storage);
       return data;
     }
-    if (res.status === 401) return { success: false, error: 'Clave maestra incorrecta', status: 401 };
+    if (res.status === 401 || res.status === 403 || res.status === 429 || res.status === 503) {
+      return { success: false, error: data?.message || 'Clave maestra incorrecta', status: res.status };
+    }
   } catch {
-    // offline fallback
+    // offline fallback ONLY when network request throws
   }
   return { success: true, shops: getLocalShopsIndex(storage), fallback: true };
 }
 
-export async function provisionShop(shopData, adminKey, options = {}) {
+export async function provisionShop(shopData, adminKey = '', options = {}) {
+  const cleanKey = String(adminKey || '').trim();
+  if (!cleanKey) return { success: false, error: 'Clave maestra requerida', status: 401 };
   const storage = getEffectiveStorage(options.storage);
   const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
   const apiBase = options.apiBase || '';
@@ -615,10 +785,13 @@ export async function provisionShop(shopData, adminKey, options = {}) {
     try {
       const res = await fetchFn(`${apiBase}/api/admin/shops`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': cleanKey },
         body: JSON.stringify(shopData),
       });
       const data = await res.json().catch(() => null);
+      if (res.status === 401 || res.status === 403 || res.status === 429 || res.status === 503) {
+        return { success: false, error: data?.message || 'Clave maestra denegada', status: res.status };
+      }
       if (res.ok && data?.success) {
         const list = getLocalShopsIndex(storage);
         if (!list.some((s) => s.slug === data.slug)) {
@@ -641,7 +814,9 @@ export async function provisionShop(shopData, adminKey, options = {}) {
   return { success: true, slug: created.slug, shop: created, fallback: true };
 }
 
-export async function updateShopStatus(shopSlug, status, adminKey, options = {}) {
+export async function updateShopStatus(shopSlug, status, adminKey = '', options = {}) {
+  const cleanKey = String(adminKey || '').trim();
+  if (!cleanKey) return { success: false, error: 'Clave maestra requerida', status: 401 };
   const storage = getEffectiveStorage(options.storage);
   const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
   const apiBase = options.apiBase || '';
@@ -649,10 +824,13 @@ export async function updateShopStatus(shopSlug, status, adminKey, options = {})
     try {
       const res = await fetchFn(`${apiBase}/api/admin/shops/${encodeURIComponent(shopSlug)}/status`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': cleanKey },
         body: JSON.stringify({ status }),
       });
       const data = await res.json().catch(() => null);
+      if (res.status === 401 || res.status === 403 || res.status === 429 || res.status === 503) {
+        return { success: false, error: data?.message || 'Clave maestra denegada', status: res.status };
+      }
       if (res.ok && data?.success) {
         const list = getLocalShopsIndex(storage).map((s) => (s.slug === shopSlug ? { ...s, status } : s));
         saveLocalShopsIndex(list, storage);
@@ -667,7 +845,9 @@ export async function updateShopStatus(shopSlug, status, adminKey, options = {})
   return { success: true, slug: shopSlug, status, fallback: true };
 }
 
-export async function updateShopConfig(shopSlug, updates, adminKey, options = {}) {
+export async function updateShopConfig(shopSlug, updates, adminKey = '', options = {}) {
+  const cleanKey = String(adminKey || '').trim();
+  if (!cleanKey) return { success: false, error: 'Clave maestra requerida', status: 401 };
   const storage = getEffectiveStorage(options.storage);
   const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
   const apiBase = options.apiBase || '';
@@ -675,10 +855,13 @@ export async function updateShopConfig(shopSlug, updates, adminKey, options = {}
     try {
       const res = await fetchFn(`${apiBase}/api/admin/shops/${encodeURIComponent(shopSlug)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': cleanKey },
         body: JSON.stringify(updates),
       });
       const data = await res.json().catch(() => null);
+      if (res.status === 401 || res.status === 403 || res.status === 429 || res.status === 503) {
+        return { success: false, error: data?.message || 'Clave maestra denegada', status: res.status };
+      }
       if (res.ok && data?.success) {
         const list = getLocalShopsIndex(storage).map((s) => (s.slug === shopSlug ? { ...s, ...data.shop } : s));
         saveLocalShopsIndex(list, storage);

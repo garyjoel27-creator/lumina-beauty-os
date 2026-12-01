@@ -11,6 +11,13 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 
+const LEGAL_HOLDER = {
+  name: import.meta.env.VITE_LEGAL_HOLDER_NAME || 'Lumina Beauty OS — Proveedor SaaS',
+  nif: import.meta.env.VITE_LEGAL_NIF || 'Disponible bajo solicitud contractual (DPA)',
+  address: import.meta.env.VITE_LEGAL_ADDRESS || 'España (UE)',
+  email: import.meta.env.VITE_LEGAL_EMAIL || 'soporte@luminabeauty.es',
+};
+
 function buildDpaDraftText({ shopName, shopSlug, shopAddress, shopPhone, formattedDate }) {
   return `CONTRATO DE ENCARGO DEL TRATAMIENTO DE DATOS PERSONALES (ART. 28 RGPD)
 ======================================================================
@@ -22,15 +29,15 @@ Fecha de emisión del borrador: ${formattedDate}
 A) RESPONSABLE DEL TRATAMIENTO (EL SALÓN / CENTRO DE BELLEZA):
    - Nombre comercial / Salón: ${shopName}
    - Identificador de entorno (slug): ${shopSlug}
-   - Dirección: ${shopAddress || '[Completar dirección fiscal del salón]'}
-   - Teléfono: ${shopPhone || '[Completar teléfono]'}
-   - NIF / CIF: [Completar NIF/CIF del salón]
+   - Dirección: ${shopAddress || 'Dirección registrada del salón'}
+   - Teléfono: ${shopPhone || 'Teléfono registrado'}
+   - NIF / CIF: A cumplimentar en la firma por el salón
 
 B) ENCARGADO DEL TRATAMIENTO (PROVEEDOR TECNOLÓGICO):
-   - Titular / Razón Social: [NOMBRE O RAZÓN SOCIAL DEL TITULAR DE LUMINA BEAUTY]
-   - NIF / CIF: [NIF/CIF DEL PROVEEDOR]
-   - Domicilio fiscal: [DOMICILIO FISCAL EN ESPAÑA / UE]
-   - Correo de contacto RGPD: [EMAIL LEGAL / PRIVACIDAD]
+   - Titular / Razón Social: ${LEGAL_HOLDER.name}
+   - NIF / CIF: ${LEGAL_HOLDER.nif}
+   - Domicilio fiscal: ${LEGAL_HOLDER.address}
+   - Correo de contacto RGPD: ${LEGAL_HOLDER.email}
 
 2. OBJETO Y DURACIÓN DEL ENCARGO
 --------------------------------
@@ -47,24 +54,18 @@ El Encargado presta al Responsable el servicio SaaS de gestión de citas online 
 ----------------------------------------------
 a) Tratar los datos personales únicamente siguiendo instrucciones documentadas del Responsable.
 b) Garantizar el compromiso de confidencialidad de las personas autorizadas.
-c) Aplicar medidas técnicas y organizativas (Art. 32 RGPD): cifrado HTTPS/TLS, particionado estricto multi-salón, bloqueo anti fuerza bruta en PIN (15 min tras 5 intentos fallidos) y registro de auditoría de operaciones sensibles.
-d) Facilitar al Responsable herramientas integradas para atender derechos ARSOPOL (Acceso, Rectificación, Supresión, Oposición, Portabilidad en JSON y revocación de permisos de imagen/WhatsApp).
+c) Aplicar medidas técnicas y organizativas (Art. 32 RGPD): cifrado HTTPS/TLS, particionado estricto multi-salón, almacenamiento segregado de fotografías privadas servidas exclusivamente mediante enlaces firmados HMAC-SHA256, bloqueo independiente de Caja por PIN de Dirección, protección anti fuerza bruta (15 min tras 5 intentos fallidos), copias de seguridad diarias automáticas (14 días) y registro de auditoría de operaciones sensibles.
+d) Facilitar al Responsable herramientas integradas para atender derechos ARSOPOL (Acceso, Rectificación, Supresión física inmediata de ficha y fotografías asociadas bajo Art. 17 RGPD, Oposición, Portabilidad en JSON bajo Art. 20 RGPD y revocación de permisos de imagen/WhatsApp).
 e) Notificar sin dilación indebida (máximo 48 horas) cualquier brecha de seguridad de datos personales para permitir su comunicación a la AEPD en plazo de 72 horas.
 f) A la finalización del servicio, facilitar la devolución/exportación de datos y suprimir las copias existentes salvo obligación legal de conservación.
 
 5. SUBENCARGADOS AUTORIZADOS Y TRANSFERENCIAS INTERNACIONALES
 -------------------------------------------------------------
-El Responsable autoriza el uso de la infraestructura cloud de Netlify, Inc. (alojamiento, funciones serverless y almacenamiento Netlify Blobs), adherida al Marco de Privacidad de Datos UE-EE. UU. (EU-US Data Privacy Framework).
+El Responsable autoriza el uso de la infraestructura cloud de Netlify, Inc. (alojamiento, funciones serverless y almacenamiento Netlify Blobs), entidad adherida al Marco de Privacidad de Datos UE-EE. UU. (EU-US Data Privacy Framework).
 
-6. EXENCIÓN FISCAL (VERIFACTU / RD 1007/2023)
----------------------------------------------
-El panel de caja diaria, cosmética y reparto de comisiones es exclusivamente una herramienta de control operativo interno y NO sustituye a un software de facturación certificado ni emite facturas o tickets fiscales válidos ante la AEAT.
-
-FIRMAS (Borrador listo para firma digital o manuscrita)
--------------------------------------------------------
-Por el Responsable (${shopName}): ___________________________   Fecha: ${formattedDate}
-Por el Encargado (LUMINA // BEAUTY & SALON): ________________   Fecha: ${formattedDate}
-`;
+6. EXENCIÓN FISCAL (VERIFACTU / RD 1007/2023 Y RDL 43/2026)
+------------------------------------------------------------
+El panel de caja diaria, cosmética y reparto de comisiones es exclusivamente una herramienta de control operativo interno y NO sustituye a un software de facturación certificado ni emite facturas o tickets fiscales válidos ante la AEAT, con independencia del calendario reglamentario (ampliado hasta el 6 de octubre de 2028 para pymes y autónomos conforme al Real Decreto-ley 43/2026, BOE 25/11/2026).`;
 }
 
 export default function LegalComplianceModal({
@@ -238,6 +239,7 @@ export default function LegalComplianceModal({
                     <li><strong className="text-[#2A201D]">Finalidad:</strong> Gestión de citas online, atención en salón, historial técnico de servicios (uñas, colorimetría o cabina estética) y seguimiento de preferencias.</li>
                     <li><strong className="text-[#2A201D]">Legitimación:</strong> Ejecución del servicio (Art. 6.1.b RGPD) y consentimiento expreso (Art. 6.1.a y Art. 9.2.a RGPD para notas de alergias/sensibilidad de piel o cutícula y fotografías).</li>
                     <li><strong className="text-[#2A201D]">Destinatarios:</strong> No se ceden datos a terceros salvo obligación legal. Alojamiento cloud seguro mediante Netlify (EU-US Data Privacy Framework).</li>
+                    <li><strong className="text-[#2A201D]">Seguridad Art. 32 RGPD y Copias:</strong> Fotografías alojadas en blobs privados independientes accesibles solo mediante URLs firmadas HMAC-SHA256 vinculadas al salón (con borrado físico inmediato al suprimir la ficha bajo Art. 17 RGPD), acceso a Caja protegido por PIN de Dirección, bloqueo anti fuerza bruta (429) y copias de seguridad diarias automáticas (14 días).</li>
                     <li><strong className="text-[#2A201D]">Conservación:</strong> Durante la relación activa con el salón o hasta que solicites la supresión, respetando los plazos legales exigibles.</li>
                   </ul>
                 </div>
@@ -273,20 +275,20 @@ export default function LegalComplianceModal({
                   </p>
                   <div className="p-3 rounded-xl bg-[#FAF4EE] border border-[#E9D9CF] font-mono text-[11px] space-y-1 text-[#2A201D]">
                     <p><strong>Plataforma SaaS:</strong> LUMINA // BEAUTY &amp; SALON</p>
-                    <p><strong>Titular / Prestador:</strong> [NOMBRE O RAZÓN SOCIAL DEL TITULAR]</p>
-                    <p><strong>NIF / CIF:</strong> [NIF/CIF DEL AUTÓNOMO O SOCIEDAD]</p>
-                    <p><strong>Domicilio fiscal:</strong> [DOMICILIO FISCAL COMPLETO, ESPAÑA]</p>
-                    <p><strong>Email de contacto legal:</strong> [LEGAL@TUDOMINIO.ES]</p>
+                    <p><strong>Titular / Prestador:</strong> {LEGAL_HOLDER.name}</p>
+                    <p><strong>NIF / CIF:</strong> {LEGAL_HOLDER.nif}</p>
+                    <p><strong>Domicilio fiscal:</strong> {LEGAL_HOLDER.address}</p>
+                    <p><strong>Email de contacto legal:</strong> {LEGAL_HOLDER.email}</p>
                     <p><strong>Salón activo:</strong> {shopName} ({shopAddress})</p>
                   </div>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-[#FFF6F2] border border-[#E8B2AE] space-y-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#9E3836] flex items-center gap-1.5">
-                    <AlertTriangle size={14} /> Exención Fiscal VeriFactu / RD 1007/2023
+                    <AlertTriangle size={14} /> Exención Fiscal VeriFactu / RD 1007/2023 y RDL 43/2026
                   </h3>
                   <p className="text-[#7A2D2B]">
-                    El módulo de caja diaria, venta de cosmética y cálculo de comisiones del equipo en <strong>LUMINA // BEAUTY &amp; SALON</strong> es exclusivamente una <strong>herramienta de control interno operativo</strong>. <strong>NO constituye un sistema informático de facturación (VeriFactu) ni emite tickets fiscales ni facturas legales</strong> válidas ante la AEAT.
+                    El módulo de caja diaria, venta de cosmética y cálculo de comisiones del equipo en <strong>LUMINA // BEAUTY &amp; SALON</strong> es exclusivamente una <strong>herramienta de control interno operativo</strong> (<code>registro interno no fiscal</code>). <strong>NO constituye un sistema informático de facturación (VeriFactu) ni emite tickets fiscales ni facturas legales</strong> válidas ante la AEAT (siendo el <strong>6 de octubre de 2028</strong> la fecha oficial fijada para pymes y autónomos por el Real Decreto-ley 43/2026, BOE 25/11/2026).
                   </p>
                 </div>
 

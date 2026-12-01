@@ -795,6 +795,18 @@ const Layout = () => {
                   <Scale size={18} className="text-[#5C8A74]" />
                   <span className="text-xs font-bold text-[#2A201D]">Legal, RGPD y Contrato DPA</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setIsMobileMoreOpen(false);
+                    navigate('/entrar');
+                  }}
+                  className="p-3 rounded-2xl bg-[#FAF4EE] border border-[#E9D9CF] text-left space-y-1 cursor-pointer col-span-2 flex items-center gap-2.5"
+                >
+                  <Lock size={16} className="text-[#B86566]" />
+                  <span className="text-xs font-bold text-[#2A201D]">Acceder a otro negocio (/entrar)</span>
+                </button>
               </div>
             </div>
           </div>

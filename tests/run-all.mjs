@@ -309,6 +309,10 @@ await test('8. Super-Admin API accepts lumina-beauty-admin-2026 & kutz-superadmi
     new Request('http://localhost/api/admin/shops', { headers: { 'x-admin-key': 'kutz-superadmin-2026' } })
   );
   assert.equal(list2.status, 200);
+  const list2Data = await list2.json();
+  assert.equal(list2Data.shops[0].pin, undefined);
+  assert.equal(list2Data.shops[0].ownerPin, undefined);
+  assert.equal(list2Data.shops[0].hasPin, true);
 
   // Provision new salon
   const created = await adminHandler(
@@ -1158,6 +1162,259 @@ await test('23. Autocomplete matchClientsByQuery & Team management (add, pause s
     )
   ).json();
   assert.deepEqual(pub.shop.barbers.map((b) => b.id), ['sp-lucia']);
+});
+
+await test('24. Zero hardcoded Super-Admin keys in lumina-beauty/src/ and App.jsx includes /entrar', async () => {
+  const srcRoot = path.resolve(__dirname, '../src');
+  const stack = [srcRoot];
+  const banned = ['lumina-beauty-admin-2026', 'lumina-superadmin-2026', 'kutz-superadmin-2026', 'kutz-super-admin-2026'];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) stack.push(full);
+      else if (/\.(js|jsx)$/.test(ent.name)) {
+        const content = fs.readFileSync(full, 'utf8');
+        for (const key of banned) {
+          assert.equal(content.includes(key), false, `Found hardcoded key ${key} in ${full}`);
+        }
+      }
+    }
+  }
+  const appText = fs.readFileSync(path.join(srcRoot, 'App.jsx'), 'utf8');
+  assert.equal(appText.includes('/entrar'), true);
+});
+
+await test('25. Production admin.js requires ADMIN_SECRET (503/401/429) and hides PINs', async () => {
+  resetMemoryStore();
+  const prevCtx = process.env.CONTEXT;
+  const prevSecret = process.env.ADMIN_SECRET;
+  try {
+    process.env.CONTEXT = 'production';
+    delete process.env.ADMIN_SECRET;
+
+    const r503 = await adminHandler(
+      new Request('http://localhost/api/admin/shops', {
+        headers: { 'x-admin-key': 'lumina-beauty-admin-2026', 'x-forwarded-for': '203.0.113.50' },
+      })
+    );
+    assert.equal(r503.status, 503);
+
+    process.env.ADMIN_SECRET = 'lumina_prod_secret_check_123';
+    for (let i = 0; i < 5; i++) {
+      const res = await adminHandler(
+        new Request('http://localhost/api/admin/shops', {
+          headers: { 'x-admin-key': 'lumina-beauty-admin-2026', 'x-forwarded-for': '203.0.113.50' },
+        })
+      );
+      assert.equal(res.status, i === 4 ? 429 : 401);
+    }
+
+    const r200 = await adminHandler(
+      new Request('http://localhost/api/admin/shops', {
+        headers: { 'x-admin-key': 'lumina_prod_secret_check_123', 'x-forwarded-for': '203.0.113.51' },
+      })
+    );
+    assert.equal(r200.status, 200);
+    const body = await r200.json();
+    assert.equal(body.shops[0].pin, undefined);
+    assert.equal(body.shops[0].hasPin, true);
+  } finally {
+    if (prevCtx === undefined) delete process.env.CONTEXT;
+    else process.env.CONTEXT = prevCtx;
+    if (prevSecret === undefined) delete process.env.ADMIN_SECRET;
+    else process.env.ADMIN_SECRET = prevSecret;
+  }
+});
+
+await test('26. Owner PIN verification, independent ownerPin separation & 429 lockout', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  await getShopConfig(slug);
+
+  const defOk = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023', 'x-forwarded-for': '198.51.100.20' },
+      body: JSON.stringify({ action: 'verify_owner_pin', payload: { ownerPin: '2023' } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(defOk.status, 200);
+
+  const setNew = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023', 'x-forwarded-for': '198.51.100.20' },
+      body: JSON.stringify({ action: 'update_owner_pin', payload: { currentOwnerPin: '2023', newOwnerPin: '7744' } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(setNew.status, 200);
+
+  const staffDenied = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023', 'x-forwarded-for': '198.51.100.21' },
+      body: JSON.stringify({ action: 'verify_owner_pin', payload: { ownerPin: '2023' } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(staffDenied.status, 401);
+
+  const newOk = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023', 'x-forwarded-for': '198.51.100.21' },
+      body: JSON.stringify({ action: 'verify_owner_pin', payload: { ownerPin: '7744' } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(newOk.status, 200);
+});
+
+await test('27. Base64 photo offload -> private signed /media/:id?sig=... (200/403) + RGPD Art. 17 erasure (404)', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  await getShopConfig(slug);
+  const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  const up = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'upsert_client',
+        payload: { client: { id: 'c-media-1', name: 'Elena Media', phone: '611223344', photo: `data:image/png;base64,${pngB64}` } },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(up.status, 200);
+  const upData = await up.json();
+  const signedUrl = upData.client.photo;
+  assert.equal(signedUrl.startsWith(`/api/shops/${slug}/media/`), true);
+
+  const mOk = await syncHandler(new Request(`http://localhost${signedUrl}`), {});
+  assert.equal(mOk.status, 200);
+  assert.equal(mOk.headers.get('content-type'), 'image/png');
+
+  const mBad = await syncHandler(new Request(`http://localhost${signedUrl.replace(/sig=[a-f0-9]+/i, 'sig=0000')}`), {});
+  assert.equal(mBad.status, 403);
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'delete_client', payload: { clientId: 'c-media-1' } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  const mGone = await syncHandler(new Request(`http://localhost${signedUrl}`), {});
+  assert.equal(mGone.status, 404);
+});
+
+await test('28. GET /sync ETag 304 Not Modified & cache invalidation after mutation', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  await getShopConfig(slug);
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'upsert_client', payload: { client: { id: 'c-e-1', name: 'ETag', phone: '699112233' } } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+
+  const r1 = await syncHandler(new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`), { params: { shopSlug: slug } });
+  assert.equal(r1.status, 200);
+  const etag1 = r1.headers.get('etag');
+  assert.equal(Boolean(etag1), true);
+
+  const r304 = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`, { headers: { 'If-None-Match': etag1 } }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(r304.status, 304);
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'record_sale', payload: { sale: { id: 's-e-1', amount: 35, method: 'tarjeta' } } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  const r2 = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`, { headers: { 'If-None-Match': etag1 } }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(r2.status, 200);
+  assert.notEqual(r2.headers.get('etag'), etag1);
+});
+
+await test('29. Automatic daily cloud backups + Owner PIN guard + restore_backup', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  await getShopConfig(slug);
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'upsert_client', payload: { client: { id: 'c-bk-b1', name: 'Clienta Backup', phone: '655889900' } } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+
+  const listDeny = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'list_backups', payload: { ownerPin: '0000' } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(listDeny.status, 401);
+
+  const listOk = await (
+    await syncHandler(
+      new Request(`http://localhost/api/shops/${slug}/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+        body: JSON.stringify({ action: 'list_backups', payload: { ownerPin: '2023' } }),
+      }),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(listOk.backups.length >= 1, true);
+  const dateKey = listOk.backups[0].date;
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'delete_client', payload: { clientId: 'c-bk-b1' } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+
+  const rest = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'restore_backup', payload: { ownerPin: '2023', date: dateKey } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(rest.status, 200);
+
+  const after = await (
+    await syncHandler(new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`), { params: { shopSlug: slug } })
+  ).json();
+  assert.equal(after.clients.some((c) => c.id === 'c-bk-b1'), true);
 });
 
 console.log(`\n---------------------------------------------------------------------`);

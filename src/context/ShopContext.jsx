@@ -457,18 +457,25 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
   );
 
   const refreshShops = useCallback(
-    async (adminKey = 'lumina-beauty-admin-2026') => {
+    async (adminKey = '') => {
+      const cleanKey = String(adminKey || '').trim();
+      if (!cleanKey) {
+        return { success: false, status: 401, error: 'Clave maestra requerida.', shops: [] };
+      }
       setIsLoading(true);
       setError(null);
       try {
-        const res = await fetchAdminShops(adminKey, { storage, fetch: customFetch });
-        if (res.success && Array.isArray(res.shops)) setShopsList(res.shops);
-        return res;
+        const res = await fetchAdminShops(cleanKey, { storage, fetch: customFetch });
+        if (res.success && Array.isArray(res.shops)) {
+          setShopsList(res.shops);
+          return res;
+        }
+        setError(res?.error || 'Clave maestra rechazada.');
+        return { success: false, status: res?.status || 401, error: res?.error || 'Clave maestra rechazada.', shops: [] };
       } catch (err) {
-        setError(err?.message || 'Error al listar salones');
-        const fallbackList = getLocalShopsIndex(storage);
-        setShopsList(fallbackList);
-        return { success: false, shops: fallbackList };
+        const msg = err?.message || 'Error al listar salones';
+        setError(msg);
+        return { success: false, error: msg, shops: [] };
       } finally {
         setIsLoading(false);
       }
@@ -477,7 +484,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
   );
 
   const createShop = useCallback(
-    async (shopData, adminKey = 'lumina-beauty-admin-2026') => {
+    async (shopData, adminKey = '') => {
       setError(null);
       const validation = validateTenantConfig(shopData);
       if (!validation.valid) {
@@ -505,7 +512,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
   );
 
   const toggleShopStatus = useCallback(
-    async (slug, adminKey = 'lumina-beauty-admin-2026') => {
+    async (slug, adminKey = '') => {
       const cleanSlug = normalizeShopSlug(slug);
       const current = shopsList.find((s) => s.slug === cleanSlug) || (cleanSlug === activeShopSlug ? activeShop : null);
       const currentStatus = String(current?.status || '').toLowerCase();
@@ -513,7 +520,12 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
       setShopsList((prev) => prev.map((s) => (s.slug === cleanSlug ? { ...s, status: newStatus } : s)));
       if (cleanSlug === activeShopSlug) setActiveShop((prev) => (prev ? { ...prev, status: newStatus } : prev));
       try {
-        return await apiUpdateShopStatus(cleanSlug, newStatus, adminKey, { storage, fetch: customFetch });
+        const res = await apiUpdateShopStatus(cleanSlug, newStatus, adminKey, { storage, fetch: customFetch });
+        if (!res?.success) {
+          setShopsList((prev) => prev.map((s) => (s.slug === cleanSlug ? { ...s, status: currentStatus } : s)));
+          if (cleanSlug === activeShopSlug) setActiveShop((prev) => (prev ? { ...prev, status: currentStatus } : prev));
+        }
+        return res;
       } catch (err) {
         setShopsList((prev) => prev.map((s) => (s.slug === cleanSlug ? { ...s, status: currentStatus } : s)));
         if (cleanSlug === activeShopSlug) setActiveShop((prev) => (prev ? { ...prev, status: currentStatus } : prev));
@@ -524,14 +536,16 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
   );
 
   const updateShop = useCallback(
-    async (slug, updates, adminKey = 'lumina-beauty-admin-2026') => {
+    async (slug, updates, adminKey = '') => {
       const cleanSlug = normalizeShopSlug(slug);
       setIsLoading(true);
       setError(null);
       try {
         const res = await apiUpdateShopConfig(cleanSlug, updates, adminKey, { storage, fetch: customFetch });
         if (res.success) {
-          if (cleanSlug === activeShopSlug && res.shop) setActiveShop(res.shop);
+          if (cleanSlug === activeShopSlug && res.shop) {
+            setActiveShop((prev) => ({ ...res.shop, pin: prev?.pin || res.shop?.pin }));
+          }
           await refreshShops(adminKey);
         }
         return res;

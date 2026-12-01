@@ -325,11 +325,15 @@ async function main() {
           });
           let webRes;
           if (urlPath.startsWith('/api/admin/')) webRes = await adminHandler(webReq, {});
-          else if (urlPath.includes('/sync')) webRes = await syncHandler(webReq, {});
+          else if (urlPath.includes('/sync') || urlPath.includes('/media/')) webRes = await syncHandler(webReq, {});
           else webRes = await bookingHandler(webReq, {});
           res.statusCode = webRes.status;
           webRes.headers.forEach((val, key) => res.setHeader(key, val));
-          res.end(await webRes.text());
+          if (webRes.status === 204 || webRes.status === 304) {
+            res.end();
+            return;
+          }
+          res.end(Buffer.from(await webRes.arrayBuffer()));
           return;
         }
         let filePath = path.join(distDir, urlPath === '/' ? 'index.html' : urlPath);
@@ -349,14 +353,58 @@ async function main() {
       const pCtx = await browser.createBrowserContext();
       const pPage = await pCtx.newPage();
       const pPageErrors = [];
+      let allowExpected401 = false;
       pPage.on('pageerror', (err) => pPageErrors.push(err.message));
       pPage.on('console', (msg) => {
-        if (msg.type() === 'error') pPageErrors.push(msg.text());
+        if (msg.type() === 'error') {
+          const txt = msg.text();
+          if (allowExpected401 && txt.includes('401')) return;
+          pPageErrors.push(txt);
+        }
       });
       await pPage.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
 
       await pPage.goto(`${fsServer.baseUrl}/?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
       await new Promise((r) => setTimeout(r, 350));
+
+      // Verify Cash Box is locked by default -> wrong PIN denied -> valid PIN 2023 unlocks -> Lock re-locks
+      const lockedByDefault = await pPage.evaluate(() => {
+        return Boolean(
+          document.querySelector('[data-testid="cashbox-pin-gate"]') &&
+          document.body.innerText.includes('Protegida')
+        );
+      });
+      check(lockedByDefault, 'Cash Box KPI & commissions locked by default behind Owner PIN');
+
+      await pPage.$eval('[data-testid="cashbox-pin-gate"]', (el) => el.scrollIntoView({ block: 'center' }));
+      await new Promise((r) => setTimeout(r, 80));
+      allowExpected401 = true;
+      await pPage.type('[data-testid="cashbox-pin-input"]', '9999');
+      await pPage.evaluate(() => document.querySelector('[data-testid="cashbox-pin-submit"]')?.click());
+      await new Promise((r) => setTimeout(r, 250));
+      allowExpected401 = false;
+      check(
+        await pPage.evaluate(() => Boolean(document.querySelector('[data-testid="cashbox-pin-gate"]'))),
+        'Wrong Cash Box PIN keeps commissions & revenue totals locked'
+      );
+
+      await pPage.click('[data-testid="cashbox-pin-input"]');
+      await pPage.keyboard.press('End');
+      for (let k = 0; k < 6; k++) await pPage.keyboard.press('Backspace');
+      await pPage.type('[data-testid="cashbox-pin-input"]', '2023');
+      await pPage.evaluate(() => document.querySelector('[data-testid="cashbox-pin-submit"]')?.click());
+      await new Promise((r) => setTimeout(r, 400));
+      const unlockedBeauty = await pPage.evaluate(() => Boolean(
+        document.querySelector('[data-testid="cloud-backups-btn"]') &&
+        document.querySelector('[data-testid="lock-cashbox-btn"]')
+      ));
+      check(unlockedBeauty, 'Valid Owner PIN 2023 unlocks revenue summary, Cloud Backups button & Lock button');
+      await pPage.evaluate(() => document.querySelector('[data-testid="lock-cashbox-btn"]')?.click());
+      await new Promise((r) => setTimeout(r, 120));
+      check(
+        await pPage.evaluate(() => Boolean(document.querySelector('[data-testid="cashbox-pin-gate"]'))),
+        'Clicking Bloquear immediately re-locks Beauty Cash Box'
+      );
 
       // Edit Horarios (Domingo ON + Cada 45 min) & Carta y Precios (+2€ first service + new service)
       await pPage.click('[data-testid="open-schedule-services-btn"]');
@@ -592,6 +640,20 @@ async function main() {
           document.body.innerText.includes('Clienta Persistencia UI')
       );
       check(!stillPresent, 'Deleted client does NOT resurrect after browser reload');
+
+      // Verify /entrar clean login route on mobile 390x844
+      await pPage.goto(`${fsServer.baseUrl}/entrar`, { waitUntil: 'networkidle0' });
+      const entrarBeauty = await pPage.evaluate(() => ({
+        hasSlug: Boolean(document.querySelector('[data-testid="tenant-slug-input"]')),
+        hasPin: Boolean(document.querySelector('[data-testid="tenant-pin-input"]')),
+        hasSubmit: Boolean(document.querySelector('[data-testid="tenant-login-submit"]')),
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+      }));
+      check(
+        entrarBeauty.hasSlug && entrarBeauty.hasPin && entrarBeauty.hasSubmit && !entrarBeauty.overflow,
+        '/entrar tenant login renders cleanly with 0px overflow'
+      );
+
       check(pPageErrors.length === 0, `Zero runtime page/console errors in Phase B (actual: ${pPageErrors.length})`);
 
       await pPage.close();

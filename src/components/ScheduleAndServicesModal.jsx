@@ -12,6 +12,7 @@ import {
   Calendar,
   Tag,
   Users,
+  Lock,
 } from 'lucide-react';
 import { soundFx } from '../lib/soundFx';
 
@@ -86,7 +87,7 @@ function buildInitialBarbersDraft(shop, vertical = 'nails') {
   }));
 }
 
-const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 'schedule', onClose, onSave }) => {
+const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 'schedule', onClose, onSave, onUpdateOwnerPin = null }) => {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [schedule, setSchedule] = useState(() => buildInitialScheduleDraft(shop));
   const [services, setServices] = useState(() => buildInitialServicesDraft(shop));
@@ -100,6 +101,10 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
   const [newBarberRole, setNewBarberRole] = useState('');
   const [copiedWeekdays, setCopiedWeekdays] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [currentOwnerPin, setCurrentOwnerPin] = useState('');
+  const [newOwnerPin, setNewOwnerPin] = useState('');
+  const [ownerPinStatus, setOwnerPinStatus] = useState(null);
+  const [savingOwnerPin, setSavingOwnerPin] = useState(false);
 
   const toggleDay = (dow) => {
     soundFx.playClick();
@@ -171,7 +176,7 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
 
   const removeService = (id) => {
     soundFx.playClick();
-    setServices((prev) => prev.filter((s) => s.id !== id));
+    setServices((prev) => (prev.length <= 1 ? prev : prev.filter((s) => s.id !== id)));
   };
 
   const handleAddService = (e) => {
@@ -588,9 +593,11 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
                       />
                       <button
                         type="button"
+                        disabled={services.length <= 1}
                         onClick={() => removeService(srv.id)}
                         aria-label={`Eliminar ${srv.name}`}
-                        className="p-2 rounded-lg text-[#9A847D] hover:text-[#9E3836] hover:bg-[#FDECEB] cursor-pointer shrink-0"
+                        title={services.length <= 1 ? 'Debe quedar al menos 1 tratamiento activo' : `Eliminar ${srv.name}`}
+                        className="p-2 rounded-lg text-[#9A847D] hover:text-[#9E3836] hover:bg-[#FDECEB] cursor-pointer shrink-0 disabled:opacity-35 disabled:cursor-not-allowed"
                       >
                         <Trash2 size={15} />
                       </button>
@@ -789,6 +796,80 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
                   );
                 })}
               </div>
+
+              {typeof onUpdateOwnerPin === 'function' && (
+                <div
+                  data-testid="owner-pin-section"
+                  className="p-4 rounded-2xl bg-white border border-[#DFC79C] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Lock size={15} className="text-[#C87A72]" />
+                      <span className="text-sm font-bold text-[#2A201D]">PIN Privado de Caja (Solo Dirección)</span>
+                    </div>
+                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FAF4EE] border border-[#E9D9CF] text-[#8E4742]">
+                      {shop?.hasOwnerPin ? 'PIN independiente activo' : 'Usando PIN del salón'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#6E5A54]">
+                    Protege facturación, comisiones y copias en la nube con un PIN distinto al del equipo.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      data-testid="current-owner-pin-input"
+                      value={currentOwnerPin}
+                      onChange={(e) => setCurrentOwnerPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="PIN actual de caja (4 dígitos)"
+                      className="px-3 py-2 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm font-mono text-[#2A201D]"
+                    />
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      data-testid="new-owner-pin-input"
+                      value={newOwnerPin}
+                      onChange={(e) => setNewOwnerPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="Nuevo PIN (vacío = igual que salón)"
+                      className="px-3 py-2 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm font-mono text-[#2A201D]"
+                    />
+                  </div>
+                  {ownerPinStatus && (
+                    <p className={`text-xs font-bold ${ownerPinStatus.ok ? 'text-[#2B5944]' : 'text-[#9E3836]'}`}>
+                      {ownerPinStatus.text}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="save-owner-pin-btn"
+                    disabled={savingOwnerPin || currentOwnerPin.length !== 4 || (newOwnerPin.length > 0 && newOwnerPin.length !== 4)}
+                    onClick={async () => {
+                      soundFx.playClick();
+                      setSavingOwnerPin(true);
+                      setOwnerPinStatus(null);
+                      const res = await onUpdateOwnerPin({ currentOwnerPin, newOwnerPin });
+                      setSavingOwnerPin(false);
+                      if (res?.success) {
+                        setCurrentOwnerPin('');
+                        setNewOwnerPin('');
+                        setOwnerPinStatus({
+                          ok: true,
+                          text: newOwnerPin
+                            ? '✅ PIN privado de caja actualizado.'
+                            : '✅ Caja vinculada de nuevo al PIN general del salón.',
+                        });
+                      } else {
+                        setOwnerPinStatus({ ok: false, text: res?.error || 'No se pudo actualizar el PIN.' });
+                      }
+                    }}
+                    className="btn-silk text-xs py-2 px-4 cursor-pointer disabled:opacity-50"
+                  >
+                    {savingOwnerPin ? 'Actualizando...' : 'Actualizar PIN de Caja'}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -819,7 +900,7 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
   return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
 
-const ScheduleAndServicesModal = ({ isOpen, shop, vertical = 'nails', initialTab = 'schedule', onClose, onSave }) => {
+const ScheduleAndServicesModal = ({ isOpen, shop, vertical = 'nails', initialTab = 'schedule', onClose, onSave, onUpdateOwnerPin = null }) => {
   if (!isOpen) return null;
   return (
     <ScheduleAndServicesModalInner
@@ -829,6 +910,7 @@ const ScheduleAndServicesModal = ({ isOpen, shop, vertical = 'nails', initialTab
       initialTab={initialTab}
       onClose={onClose}
       onSave={onSave}
+      onUpdateOwnerPin={onUpdateOwnerPin}
     />
   );
 };

@@ -118,6 +118,15 @@ export const SalonPinLockModal = ({
             Cancelar
           </button>
         )}
+
+        <div className="mt-4 pt-3 border-t border-[#EFE3DB]">
+          <a
+            href="/entrar"
+            className="text-xs font-semibold text-[#6E5A54] hover:text-[#B86566] transition-colors inline-block"
+          >
+            Acceder a otro negocio →
+          </a>
+        </div>
       </div>
     </div>
   );

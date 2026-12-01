@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -13,6 +13,7 @@ import {
   X,
   Copy,
   Scale,
+  LogOut,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import LegalComplianceModal from '../components/LegalComplianceModal';
@@ -22,18 +23,35 @@ import {
   normalizeShopSlug,
 } from '../lib/shopUtils';
 
-const VALID_LOCAL_KEYS = new Set([
-  'lumina-beauty-admin-2026',
-  'lumina-superadmin-2026',
-  'kutz-superadmin-2026',
-  'kutz-super-admin-2026',
-]);
+const SUPERADMIN_KEY_STORAGE = 'lumina_beauty_superadmin_session_key';
 
 const SuperAdminView = () => {
   const { shopsList, refreshShops, createShop, updateShop, toggleShopStatus, isLoading } = useShop();
-  const [adminKey, setAdminKey] = useState('');
-  const [unlocked, setUnlocked] = useState(false);
+  const [adminKey, setAdminKey] = useState(() => {
+    try {
+      return sessionStorage.getItem(SUPERADMIN_KEY_STORAGE) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [unlocked, setUnlocked] = useState(() => Boolean(adminKey));
   const [authError, setAuthError] = useState('');
+
+  useEffect(() => {
+    if (unlocked && adminKey) {
+      refreshShops(adminKey).then((res) => {
+        if (res && res.success === false && (res.status === 401 || res.status === 403 || res.status === 503)) {
+          setUnlocked(false);
+          setAdminKey('');
+          try {
+            sessionStorage.removeItem(SUPERADMIN_KEY_STORAGE);
+          } catch {
+            // ignore
+          }
+        }
+      });
+    }
+  }, [unlocked, adminKey, refreshShops]);
 
   const [newForm, setNewForm] = useState({
     name: '',
@@ -67,16 +85,31 @@ const SuperAdminView = () => {
     e.preventDefault();
     setAuthError('');
     const key = adminKey.trim();
-    if (!VALID_LOCAL_KEYS.has(key)) {
-      setAuthError('Clave maestra incorrecta. Verifica tus credenciales de Super-Admin.');
+    if (!key) {
+      setAuthError('Introduce la clave maestra de Super-Admin.');
       return;
     }
     const res = await refreshShops(key);
-    if (res?.status === 401) {
-      setAuthError('Clave maestra rechazada por el servidor.');
+    if (!res?.success) {
+      setAuthError(res?.error || 'Clave maestra rechazada por el servidor.');
       return;
     }
+    try {
+      sessionStorage.setItem(SUPERADMIN_KEY_STORAGE, key);
+    } catch {
+      // ignore
+    }
     setUnlocked(true);
+  };
+
+  const handleLogout = () => {
+    setUnlocked(false);
+    setAdminKey('');
+    try {
+      sessionStorage.removeItem(SUPERADMIN_KEY_STORAGE);
+    } catch {
+      // ignore
+    }
   };
 
   const handleCreate = async (e) => {
@@ -111,15 +144,22 @@ const SuperAdminView = () => {
   const handleSaveEdit = async (e) => {
     e.preventDefault();
     if (!editingShop) return;
-    if (!/^\d{4}$/.test(String(editingShop.pin || '').trim())) {
-      setStatusMsg('⚠️ El PIN del salón debe tener exactamente 4 dígitos numéricos.');
+    const trimmedPin = String(editingShop.pin || '').trim();
+    if (trimmedPin && !/^\d{4}$/.test(trimmedPin)) {
+      setStatusMsg('⚠️ Si cambias el PIN del salón, debe tener exactamente 4 dígitos numéricos.');
+      return;
+    }
+    const trimmedOwnerPin = String(editingShop.ownerPin || '').trim();
+    if (trimmedOwnerPin && !/^\d{4}$/.test(trimmedOwnerPin)) {
+      setStatusMsg('⚠️ Si configuras PIN de caja, debe tener 4 dígitos numéricos.');
       return;
     }
     const res = await updateShop(
       editingShop.slug,
       {
         name: editingShop.name,
-        pin: String(editingShop.pin).trim(),
+        ...(trimmedPin ? { pin: trimmedPin } : {}),
+        ...(trimmedOwnerPin ? { ownerPin: trimmedOwnerPin } : {}),
         phone: editingShop.phone,
         address: editingShop.address,
         instagramSalon: String(editingShop.instagramSalon || '').replace(/^@/, ''),
@@ -187,9 +227,18 @@ const SuperAdminView = () => {
               Gestión de Salones de Belleza
             </h1>
           </div>
-          <Link to="/" className="btn-silk">
-            <ArrowLeft size={15} /> Volver al Salón
-          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="btn-silk text-[#9E3836] border-[#E8B2AE] cursor-pointer"
+            >
+              <LogOut size={15} /> Cerrar Sesión
+            </button>
+            <Link to="/" className="btn-silk">
+              <ArrowLeft size={15} /> Volver al Salón
+            </Link>
+          </div>
         </div>
 
         {statusMsg && (
@@ -279,7 +328,7 @@ const SuperAdminView = () => {
                     </span>
                     <h3 className="text-xl font-serif font-bold text-[#2A201D]">{s.name}</h3>
                     <p className="text-xs font-mono text-[#6E5A54]">
-                      slug: {s.slug} · PIN: {s.pin || '****'}
+                      slug: {s.slug} · PIN protegido{s.hasOwnerPin ? ' · Caja PIN' : ''}
                     </p>
                   </div>
                   <span
@@ -316,7 +365,7 @@ const SuperAdminView = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditingShop({ ...s })}
+                    onClick={() => setEditingShop({ ...s, pin: '', ownerPin: '' })}
                     className="btn-silk !py-1.5 !px-3 !text-xs cursor-pointer"
                   >
                     <Edit3 size={13} /> Editar
@@ -362,7 +411,15 @@ const SuperAdminView = () => {
                 value={editingShop.pin || ''}
                 onChange={(e) => setEditingShop((p) => ({ ...p, pin: e.target.value.replace(/\D/g, '') }))}
                 className="w-full px-3 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs font-mono"
-                placeholder="PIN 4 dígitos"
+                placeholder="Nuevo PIN (dejar vacío para mantener)"
+              />
+              <input
+                type="text"
+                maxLength={4}
+                value={editingShop.ownerPin || ''}
+                onChange={(e) => setEditingShop((p) => ({ ...p, ownerPin: e.target.value.replace(/\D/g, '') }))}
+                className="w-full px-3 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs font-mono"
+                placeholder="PIN Privado de Caja (opcional, 4 dígitos)"
               />
               <input
                 type="text"
