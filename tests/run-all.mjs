@@ -18,6 +18,14 @@ import {
 } from '../netlify/functions/lib/blobsClient.js';
 import { getClientPortrait } from '../src/lib/imageUtils.js';
 import {
+  MARKETING_TEMPLATES,
+  getBeautyMarketingPresets,
+  getCanvasDimensions,
+  getClientMarketingPhotos,
+  buildMarketingCaption,
+  buildMarketingFilename,
+} from '../src/lib/marketingStudioUtils.js';
+import {
   BEAUTY_THEMES,
   normalizeBeautyThemeId,
   SHOP_CAMPODONICO_NAILS_CONFIG,
@@ -1415,6 +1423,50 @@ await test('29. Automatic daily cloud backups + Owner PIN guard + restore_backup
     await syncHandler(new Request(`http://localhost/api/shops/${slug}/sync?pin=2023`), { params: { shopSlug: slug } })
   ).json();
   assert.equal(after.clients.some((c) => c.id === 'c-bk-b1'), true);
+});
+
+await test('30. Estudio Marketing 9:16 templates, vertical separation (ZERO nails in peluqueria), RGPD consent & clean /r/ URLs', async () => {
+  assert.deepEqual(
+    MARKETING_TEMPLATES.map((t) => t.id),
+    ['before_after', 'bono_promo', 'free_slot']
+  );
+  assert.deepEqual(getCanvasDimensions('story'), { width: 1080, height: 1920 });
+  assert.deepEqual(getCanvasDimensions('post'), { width: 1080, height: 1080 });
+
+  // Vertical purity: peluqueria presets must contain ZERO nails/manicura/pedicura terms
+  const peluPresets = getBeautyMarketingPresets('peluqueria');
+  const peluText = JSON.stringify(peluPresets).toLowerCase();
+  assert.equal(/manicura|pedicura|acrílic|soft gel|uñas/.test(peluText), false, 'Peluqueria marketing presets must not mention nails');
+
+  const nailsPresets = getBeautyMarketingPresets('nails');
+  assert.equal(nailsPresets.bonoPresets.length >= 3, true);
+
+  const shop = { slug: 'campodonico-nails', name: "CM Salón D' Campodónico", pin: '2023', instagramSalon: 'campodonico.nails' };
+  for (const tpl of ['before_after', 'bono_promo', 'free_slot']) {
+    const caption = buildMarketingCaption({
+      templateId: tpl,
+      shop,
+      shopSlug: 'campodonico-nails',
+      origin: 'https://lumina-beauty-gary.netlify.app',
+      vertical: 'nails',
+      data: { title: 'Bono 4 Manicuras Spa', price: '90€', slotLabel: 'HOY · 17:30' },
+    });
+    assert.equal(caption.includes('https://lumina-beauty-gary.netlify.app/r/campodonico-nails'), true);
+    assert.equal(caption.includes('?shop='), false);
+    assert.equal(caption.includes('2023'), false);
+  }
+
+  const consented = getClientMarketingPhotos(
+    {
+      id: 'n-1',
+      rgpdConsent: { photosMarketing: true },
+      treatments: [{ service: 'Manicura Rusa', beforePhoto: 'data:image/png;base64,AAA', afterPhoto: 'data:image/png;base64,BBB' }],
+    },
+    'nails'
+  );
+  assert.equal(consented.hasMarketingConsent, true);
+  assert.equal(consented.afterUrl, 'data:image/png;base64,BBB');
+  assert.equal(buildMarketingFilename('bono_promo', 'story', 'campodonico-nails'), 'campodonico-nails-bono_promo-9x16.png');
 });
 
 console.log(`\n---------------------------------------------------------------------`);

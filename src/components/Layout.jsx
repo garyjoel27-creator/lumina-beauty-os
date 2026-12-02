@@ -30,6 +30,7 @@ import QRPosterModal, { SalonPinLockModal } from './QRPosterModal';
 import LegalComplianceModal from './LegalComplianceModal';
 import ThemePickerModal from './ThemePickerModal';
 import ClientModal from './ClientModal';
+import MarketingStudioModal from './MarketingStudioModal';
 import { useClients } from '../context/ClientContext';
 import { useShop } from '../context/ShopContext';
 import { soundFx } from '../lib/soundFx';
@@ -68,6 +69,7 @@ const Layout = () => {
   const [isPinLocked, setIsPinLocked] = useState(false);
   const [isLegalOpen, setIsLegalOpen] = useState(false);
   const [isThemeOpen, setIsThemeOpen] = useState(false);
+  const [isMarketingOpen, setIsMarketingOpen] = useState(false);
   const [showMoreTools, setShowMoreTools] = useState(false);
   const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState(false);
@@ -312,6 +314,24 @@ const Layout = () => {
 
               {showMoreTools && (
                 <div className="space-y-2 pl-1 pt-1">
+                  <button
+                    type="button"
+                    data-testid="open-marketing-studio-desktop"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setIsMarketingOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7EAE7] hover:bg-[#F3DFDA] border border-[#E5C5BE] flex items-center space-x-3 text-left transition-all cursor-pointer"
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#C87A72] to-[#C59B5F] text-white flex items-center justify-center shrink-0">
+                      <Sparkles size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-sm font-bold text-[#2A201D] block leading-tight">Estudio Marketing 9:16</span>
+                      <span className="text-xs text-[#8E4742] block truncate">Carteles IG, TikTok &amp; Bonos</span>
+                    </div>
+                  </button>
+
                   <button
                     type="button"
                     data-testid="open-theme-picker"
@@ -568,6 +588,7 @@ const Layout = () => {
               context={{
                 openKiosk: () => setIsKioskOpen(true),
                 openQRPoster: () => setIsQRPosterOpen(true),
+                openMarketingStudio: () => setIsMarketingOpen(true),
                 lockScreen: () => setIsPinLocked(true),
                 activeVertical,
                 switchEdition: handleSwitchEdition,
@@ -738,6 +759,24 @@ const Layout = () => {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  data-testid="open-marketing-studio-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setIsMobileMoreOpen(false);
+                    setIsMarketingOpen(true);
+                  }}
+                  className="col-span-2 p-3.5 rounded-2xl bg-gradient-to-r from-[#F7EAE7] to-[#FAF1E8] border border-[#E5C5BE] text-left flex items-center gap-3 cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#C87A72] to-[#C59B5F] text-white flex items-center justify-center shrink-0">
+                    <Sparkles size={18} />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-sm font-bold text-[#2A201D] block leading-tight">Estudio Marketing 9:16</span>
+                    <span className="text-xs text-[#8E4742] block truncate">Carteles Antes/Después, Bonos y Huecos para IG/TikTok</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     soundFx.playClick();
                     setIsMobileMoreOpen(false);
@@ -838,6 +877,7 @@ const Layout = () => {
         publicOnly={false}
       />
       <ThemePickerModal isOpen={isThemeOpen} onClose={() => setIsThemeOpen(false)} />
+      <MarketingStudioModal isOpen={isMarketingOpen} onClose={() => setIsMarketingOpen(false)} />
       <SalonPinLockModal
         isOpen={isPinLocked || needsPinSync}
         expectedPin={activeShop?.pin || '2023'}

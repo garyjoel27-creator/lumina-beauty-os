@@ -406,6 +406,34 @@ async function main() {
         'Clicking Bloquear immediately re-locks Beauty Cash Box'
       );
 
+      // Verify Estudio Marketing 9:16 opens from mobile "Más", renders PNG across all 3 templates + 1:1/9:16 with 0px overflow
+      await pPage.click('[data-testid="mobile-nav-more"]');
+      await pPage.waitForSelector('[data-testid="open-marketing-studio-btn"]');
+      await pPage.click('[data-testid="open-marketing-studio-btn"]');
+      await pPage.waitForSelector('[data-testid="marketing-studio-modal"]');
+      await pPage.waitForSelector('[data-testid="marketing-preview-img"]');
+      await new Promise((r) => setTimeout(r, 250));
+      const mktBeauty1 = await pPage.evaluate(() => {
+        const img = document.querySelector('[data-testid="marketing-preview-img"]');
+        return {
+          hasPng: Boolean(img && img.src.startsWith('data:image/png;base64,') && img.src.length > 500),
+          noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+        };
+      });
+      check(mktBeauty1.hasPng && mktBeauty1.noOverflow, 'Estudio Marketing 9:16 renders real PNG preview with 0px overflow at 390px');
+      await pPage.click('[data-testid="marketing-ratio-post"]');
+      await pPage.click('[data-testid="marketing-tpl-before_after"]');
+      await new Promise((r) => setTimeout(r, 300));
+      await pPage.click('[data-testid="marketing-tpl-free_slot"]');
+      await new Promise((r) => setTimeout(r, 350));
+      const mktBeauty2 = await pPage.evaluate(() => {
+        const img = document.querySelector('[data-testid="marketing-preview-img"]');
+        return Boolean(img && img.src.startsWith('data:image/png;base64,') && img.src.length > 500);
+      });
+      check(mktBeauty2, 'Estudio Marketing switches cleanly across Bono VIP, Antes/Después, Hueco Libre & 1:1 format');
+      await pPage.click('[aria-label="Cerrar Estudio Marketing"]');
+      await new Promise((r) => setTimeout(r, 120));
+
       // Edit Horarios (Domingo ON + Cada 45 min) & Carta y Precios (+2€ first service + new service)
       await pPage.click('[data-testid="open-schedule-services-btn"]');
       await pPage.waitForSelector('[data-testid="schedule-services-modal"]');

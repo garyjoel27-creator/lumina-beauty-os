@@ -1,0 +1,713 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  X,
+  Share2,
+  Download,
+  Copy,
+  Check,
+  Sparkles,
+  Camera,
+  Ticket,
+  Clock,
+  ShieldCheck,
+  ShieldAlert,
+  Upload,
+  Trash2,
+} from 'lucide-react';
+import { useShop } from '../context/ShopContext';
+import { useClients } from '../context/ClientContext';
+import { compressImageToDataUrl } from '../lib/imageUtils';
+import {
+  MARKETING_RATIOS,
+  MARKETING_TEMPLATES,
+  getBeautyMarketingPresets,
+  getClientMarketingPhotos,
+  buildMarketingCaption,
+  renderMarketingPosterCanvas,
+  shareOrDownloadMarketingPoster,
+} from '../lib/marketingStudioUtils';
+import { soundFx } from '../lib/soundFx';
+
+const TEMPLATE_ICONS = {
+  before_after: Camera,
+  bono_promo: Ticket,
+  free_slot: Clock,
+};
+
+export default function MarketingStudioModal({ isOpen, onClose }) {
+  const { activeShop, activeShopSlug, activeVertical } = useShop();
+  const { clients } = useClients();
+  const presets = useMemo(() => getBeautyMarketingPresets(activeVertical), [activeVertical]);
+
+  const [templateId, setTemplateId] = useState('bono_promo');
+  const [ratioId, setRatioId] = useState('story');
+  const [selectedClientId, setSelectedClientId] = useState('');
+
+  const [beforeUrl, setBeforeUrl] = useState('');
+  const [afterUrl, setAfterUrl] = useState('');
+  const [baService, setBaService] = useState(presets.defaultService);
+  const [baDetail, setBaDetail] = useState(presets.defaultDetail);
+
+  const [bonoTitle, setBonoTitle] = useState(presets.bonoPresets[0].title);
+  const [bonoPrice, setBonoPrice] = useState(presets.bonoPresets[0].price);
+  const [bonoDetail, setBonoDetail] = useState(presets.bonoPresets[0].detail);
+  const [bonoCta, setBonoCta] = useState(presets.bonoPresets[0].cta);
+
+  const [slotLabel, setSlotLabel] = useState(presets.slotPresets[0].slotLabel);
+  const [slotService, setSlotService] = useState(presets.slotPresets[0].serviceName);
+  const [slotNote, setSlotNote] = useState(presets.slotPresets[0].note);
+
+  const [previewResult, setPreviewResult] = useState(null);
+  const [isRendering, setIsRendering] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [copiedCaption, setCopiedCaption] = useState(false);
+
+  const beforeInputRef = useRef(null);
+  const afterInputRef = useRef(null);
+
+  // Sincronizar textos por defecto al cambiar entre edición Uñas y Peluquería/Estética
+  useEffect(() => {
+    setBaService(presets.defaultService);
+    setBaDetail(presets.defaultDetail);
+    setBonoTitle(presets.bonoPresets[0].title);
+    setBonoPrice(presets.bonoPresets[0].price);
+    setBonoDetail(presets.bonoPresets[0].detail);
+    setBonoCta(presets.bonoPresets[0].cta);
+    setSlotLabel(presets.slotPresets[0].slotLabel);
+    setSlotService(presets.slotPresets[0].serviceName);
+    setSlotNote(presets.slotPresets[0].note);
+    setSelectedClientId('');
+    setBeforeUrl('');
+    setAfterUrl('');
+  }, [presets]);
+
+  const clientsWithPhotos = useMemo(() => {
+    return (Array.isArray(clients) ? clients : [])
+      .map((client) => ({ client, media: getClientMarketingPhotos(client, activeVertical) }))
+      .filter((entry) => entry.media.hasAnyPhoto);
+  }, [clients, activeVertical]);
+
+  const selectedClientEntry = useMemo(
+    () => clientsWithPhotos.find((entry) => entry.client.id === selectedClientId) || null,
+    [clientsWithPhotos, selectedClientId]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!beforeUrl && !afterUrl && clientsWithPhotos.length > 0 && !selectedClientId) {
+      const first = clientsWithPhotos[0];
+      setSelectedClientId(first.client.id);
+      setBeforeUrl(first.media.beforeUrl);
+      setAfterUrl(first.media.afterUrl);
+      if (first.media.serviceName) setBaService(first.media.serviceName);
+      if (first.media.formula) setBaDetail(first.media.formula);
+    }
+  }, [isOpen, clientsWithPhotos, beforeUrl, afterUrl, selectedClientId]);
+
+  const activeData = useMemo(() => {
+    if (templateId === 'before_after') {
+      return {
+        beforeUrl,
+        afterUrl,
+        serviceName: baService,
+        detail: baDetail,
+      };
+    }
+    if (templateId === 'bono_promo') {
+      return {
+        title: bonoTitle,
+        price: bonoPrice,
+        detail: bonoDetail,
+        cta: bonoCta,
+      };
+    }
+    return {
+      slotLabel,
+      serviceName: slotService,
+      note: slotNote,
+    };
+  }, [
+    templateId,
+    beforeUrl,
+    afterUrl,
+    baService,
+    baDetail,
+    bonoTitle,
+    bonoPrice,
+    bonoDetail,
+    bonoCta,
+    slotLabel,
+    slotService,
+    slotNote,
+  ]);
+
+  const captionText = useMemo(
+    () =>
+      buildMarketingCaption({
+        templateId,
+        shop: activeShop,
+        shopSlug: activeShopSlug,
+        vertical: activeVertical,
+        data: activeData,
+      }),
+    [templateId, activeShop, activeShopSlug, activeVertical, activeData]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    setIsRendering(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const rendered = await renderMarketingPosterCanvas({
+          templateId,
+          ratioId,
+          shop: activeShop,
+          shopSlug: activeShopSlug,
+          vertical: activeVertical,
+          data: activeData,
+          includeQr: templateId === 'free_slot',
+        });
+        if (!cancelled) {
+          setPreviewResult(rendered);
+          setIsRendering(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setIsRendering(false);
+        }
+      }
+    }, 160);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, templateId, ratioId, activeShop, activeShopSlug, activeVertical, activeData]);
+
+  if (!isOpen || typeof document === 'undefined') return null;
+
+  const handleSelectClient = (clientId) => {
+    setSelectedClientId(clientId);
+    const entry = clientsWithPhotos.find((c) => c.client.id === clientId);
+    if (entry) {
+      setBeforeUrl(entry.media.beforeUrl);
+      setAfterUrl(entry.media.afterUrl);
+      if (entry.media.serviceName) setBaService(entry.media.serviceName);
+      if (entry.media.formula) setBaDetail(entry.media.formula);
+    }
+  };
+
+  const handlePhotoUpload = async (file, slot) => {
+    if (!file) return;
+    try {
+      const compressed = await compressImageToDataUrl(file, 1080, 0.84);
+      setSelectedClientId('');
+      if (slot === 'before') setBeforeUrl(compressed);
+      else setAfterUrl(compressed);
+      soundFx.playClick();
+    } catch {
+      setStatusMessage('No se pudo leer la imagen seleccionada.');
+    }
+  };
+
+  const handleShareOrDownload = async (preferShare) => {
+    soundFx.playClick();
+    setStatusMessage('');
+    try {
+      const poster =
+        previewResult ||
+        (await renderMarketingPosterCanvas({
+          templateId,
+          ratioId,
+          shop: activeShop,
+          shopSlug: activeShopSlug,
+          vertical: activeVertical,
+          data: activeData,
+          includeQr: templateId === 'free_slot',
+        }));
+
+      const res = await shareOrDownloadMarketingPoster({
+        ...poster,
+        title: `${activeShop?.name || 'LUMINA Beauty'} · Marketing`,
+        text: captionText,
+        preferShare,
+      });
+
+      if (res.shared) {
+        setStatusMessage('¡Listo! Cartel enviado al menú nativo de compartir.');
+      } else if (res.downloaded) {
+        setStatusMessage(`PNG HD guardado (${poster.width}×${poster.height}px).`);
+      }
+    } catch {
+      setStatusMessage('Error al generar la imagen. Inténtalo de nuevo.');
+    }
+  };
+
+  const handleCopyCaption = async () => {
+    soundFx.playClick();
+    try {
+      await navigator.clipboard.writeText(captionText);
+      setCopiedCaption(true);
+      setTimeout(() => setCopiedCaption(false), 2200);
+    } catch {
+      setStatusMessage('Copia el texto manualmente desde tu portapapeles.');
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[90] bg-[#2A201D]/60 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        data-testid="marketing-studio-modal"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-4xl bg-[#FFFDFB] border border-[#E9D9CF] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[94dvh] text-[#2A201D]"
+      >
+        {/* Cabecera */}
+        <div className="px-4 sm:px-6 py-3.5 border-b border-[#EFE3DB] bg-[#FAF6F2] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#C87A72] to-[#C59B5F] text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Sparkles size={18} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-serif font-bold text-[#2A201D] leading-tight truncate">
+                Estudio Marketing 9:16
+              </h2>
+              <p className="text-xs text-[#6E5A54] truncate">
+                Carteles HD listos para Stories, TikTok y WhatsApp
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex rounded-xl bg-white border border-[#E9D9CF] p-0.5">
+              {Object.values(MARKETING_RATIOS).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  data-testid={`marketing-ratio-${r.id}`}
+                  onClick={() => {
+                    soundFx.playClick();
+                    setRatioId(r.id);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    ratioId === r.id
+                      ? 'bg-[#C87A72] text-white shadow-xs'
+                      : 'text-[#6E5A54] hover:text-[#2A201D]'
+                  }`}
+                >
+                  {r.shortLabel}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar Estudio Marketing"
+              className="p-2 rounded-xl bg-white hover:bg-[#FAF4EE] border border-[#E9D9CF] text-[#6E5A54] hover:text-[#2A201D] cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Selector de 3 plantillas */}
+        <div className="px-4 sm:px-6 pt-3 pb-2 bg-[#FFFDFB] border-b border-[#EFE3DB] shrink-0">
+          <div className="grid grid-cols-3 gap-2">
+            {MARKETING_TEMPLATES.map((tpl) => {
+              const Icon = TEMPLATE_ICONS[tpl.id] || Sparkles;
+              const active = templateId === tpl.id;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  data-testid={`marketing-tpl-${tpl.id}`}
+                  onClick={() => {
+                    soundFx.playClick();
+                    setTemplateId(tpl.id);
+                  }}
+                  className={`px-2.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#F7EAE7] border-[#C87A72] text-[#A65653]'
+                      : 'bg-[#FAF6F2] border-[#E9D9CF] text-[#4A3934] hover:border-[#D5BFB2]'
+                  }`}
+                >
+                  <Icon size={15} className="shrink-0" />
+                  <span className="truncate">{tpl.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Cuerpo scrollable */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+            {/* Vista previa */}
+            <div className="md:col-span-5 flex flex-col items-center">
+              <div
+                className={`w-full max-w-[270px] sm:max-w-[300px] rounded-2xl overflow-hidden border border-[#E6D5CA] bg-[#FAF6F2] shadow-md relative flex items-center justify-center ${
+                  ratioId === 'post' ? 'aspect-square' : 'aspect-[9/16]'
+                }`}
+              >
+                {previewResult?.dataUrl ? (
+                  <img
+                    data-testid="marketing-preview-img"
+                    src={previewResult.dataUrl}
+                    alt="Vista previa del cartel marketing"
+                    className="w-full h-full object-contain block"
+                  />
+                ) : (
+                  <div className="text-xs text-[#6E5A54] p-4 text-center">
+                    Generando cartel HD...
+                  </div>
+                )}
+                {isRendering && (
+                  <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-white/90 border border-[#E5C5BE] text-[11px] font-bold text-[#A65653]">
+                    Actualizando...
+                  </div>
+                )}
+              </div>
+              <p className="text-[11px] text-[#6E5A54] mt-2 text-center">
+                PNG HD {ratioId === 'post' ? '1080×1080 px (Feed / WhatsApp)' : '1080×1920 px (Stories / TikTok)'}
+              </p>
+            </div>
+
+            {/* Editor compacto */}
+            <div className="md:col-span-7 space-y-4">
+              {templateId === 'before_after' && (
+                <div className="space-y-3.5">
+                  {clientsWithPhotos.length > 0 && (
+                    <div>
+                      <label className="text-xs font-bold text-[#4A3934] block mb-1.5">
+                        Usar fotos de una clienta guardada
+                      </label>
+                      <select
+                        value={selectedClientId}
+                        onChange={(e) => handleSelectClient(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                      >
+                        <option value="">-- Fotos manuales / cámara --</option>
+                        {clientsWithPhotos.map(({ client }) => (
+                          <option key={client.id} value={client.id}>
+                            {client.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {selectedClientEntry && (
+                    <div
+                      className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                        selectedClientEntry.media.hasMarketingConsent
+                          ? 'bg-[#EDF5F0] border-[#5C8A74]/40 text-[#2D5744]'
+                          : 'bg-[#FEF6E8] border-[#D99B38]/45 text-[#8A5A12]'
+                      }`}
+                    >
+                      {selectedClientEntry.media.hasMarketingConsent ? (
+                        <ShieldCheck size={16} className="shrink-0 mt-0.5" />
+                      ) : (
+                        <ShieldAlert size={16} className="shrink-0 mt-0.5" />
+                      )}
+                      <span>
+                        {selectedClientEntry.media.hasMarketingConsent
+                          ? 'Consentimiento RGPD para publicación en redes sociales verificado en su ficha.'
+                          : 'Aviso RGPD: esta clienta no marcó autorización de fotos en redes. Pide permiso antes de publicar.'}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <input
+                        ref={beforeInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handlePhotoUpload(e.target.files?.[0], 'before')}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => beforeInputRef.current?.click()}
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#FAF6F2] hover:bg-[#F4EAE3] border border-[#E9D9CF] text-xs font-bold text-[#2A201D] flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Upload size={14} className="text-[#6E5A54]" />
+                        <span>{beforeUrl ? 'Cambiar Antes' : 'Subir Antes'}</span>
+                      </button>
+                      {beforeUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setBeforeUrl('')}
+                          className="mt-1 text-[11px] text-[#6E5A54] hover:text-red-600 flex items-center gap-1 mx-auto cursor-pointer"
+                        >
+                          <Trash2 size={11} /> Quitar Antes
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <input
+                        ref={afterInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handlePhotoUpload(e.target.files?.[0], 'after')}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => afterInputRef.current?.click()}
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#F7EAE7] hover:bg-[#F2DDD8] border border-[#E5C5BE] text-xs font-bold text-[#A65653] flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Camera size={14} />
+                        <span>{afterUrl ? 'Cambiar Después' : 'Subir Después'}</span>
+                      </button>
+                      {afterUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setAfterUrl('')}
+                          className="mt-1 text-[11px] text-[#6E5A54] hover:text-red-600 flex items-center gap-1 mx-auto cursor-pointer"
+                        >
+                          <Trash2 size={11} /> Quitar Después
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                      Tratamiento o resultado destacado
+                    </label>
+                    <input
+                      type="text"
+                      value={baService}
+                      onChange={(e) => setBaService(e.target.value)}
+                      maxLength={40}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                      Detalle / técnica (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={baDetail}
+                      onChange={(e) => setBaDetail(e.target.value)}
+                      maxLength={70}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {templateId === 'bono_promo' && (
+                <div className="space-y-3.5">
+                  <div>
+                    <span className="text-xs font-bold text-[#6E5A54] block mb-1.5">
+                      Plantillas rápidas (1 toque)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {presets.bonoPresets.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            soundFx.playClick();
+                            setBonoTitle(preset.title);
+                            setBonoPrice(preset.price);
+                            setBonoDetail(preset.detail);
+                            setBonoCta(preset.cta);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#FAF6F2] hover:bg-[#F7EAE7] border border-[#E9D9CF] text-xs font-bold text-[#A65653] cursor-pointer"
+                        >
+                          {preset.title} · {preset.price}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="sm:col-span-2">
+                      <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                        Título de la oferta o bono
+                      </label>
+                      <input
+                        type="text"
+                        value={bonoTitle}
+                        onChange={(e) => setBonoTitle(e.target.value)}
+                        maxLength={34}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                        Precio
+                      </label>
+                      <input
+                        type="text"
+                        value={bonoPrice}
+                        onChange={(e) => setBonoPrice(e.target.value)}
+                        maxLength={12}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm font-bold text-[#A65653] focus:outline-none focus:border-[#C87A72]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                      Qué incluye el bono
+                    </label>
+                    <input
+                      type="text"
+                      value={bonoDetail}
+                      onChange={(e) => setBonoDetail(e.target.value)}
+                      maxLength={85}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                      Llamada a la acción
+                    </label>
+                    <input
+                      type="text"
+                      value={bonoCta}
+                      onChange={(e) => setBonoCta(e.target.value)}
+                      maxLength={54}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {templateId === 'free_slot' && (
+                <div className="space-y-3.5">
+                  <div>
+                    <span className="text-xs font-bold text-[#6E5A54] block mb-1.5">
+                      Avisos rápidos
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {presets.slotPresets.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            soundFx.playClick();
+                            setSlotLabel(preset.slotLabel);
+                            setSlotService(preset.serviceName);
+                            setSlotNote(preset.note);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#EDF5F0] hover:bg-[#E1EFE6] border border-[#5C8A74]/35 text-xs font-bold text-[#2D5744] cursor-pointer"
+                        >
+                          {preset.slotLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                      Día y hora libre
+                    </label>
+                    <input
+                      type="text"
+                      value={slotLabel}
+                      onChange={(e) => setSlotLabel(e.target.value)}
+                      maxLength={20}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm font-bold text-[#A65653] focus:outline-none focus:border-[#C87A72]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                      Servicio disponible
+                    </label>
+                    <input
+                      type="text"
+                      value={slotService}
+                      onChange={(e) => setSlotService(e.target.value)}
+                      maxLength={40}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                      Mensaje corto
+                    </label>
+                    <input
+                      type="text"
+                      value={slotNote}
+                      onChange={(e) => setSlotNote(e.target.value)}
+                      maxLength={80}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Caja de texto listo para copiar */}
+              <div className="p-3.5 rounded-2xl bg-[#FAF6F2] border border-[#E9D9CF] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#6E5A54]">
+                    Texto + enlace público de reserva
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="marketing-copy-caption-btn"
+                    onClick={handleCopyCaption}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#F7EAE7] border border-[#E5C5BE] text-xs font-bold text-[#A65653] flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedCaption ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedCaption ? '¡Copiado!' : 'Copiar texto'}</span>
+                  </button>
+                </div>
+                <p className="text-xs text-[#4A3934] whitespace-pre-line leading-relaxed break-words">
+                  {captionText}
+                </p>
+              </div>
+
+              {statusMessage && (
+                <p className="text-xs font-bold text-[#2D5744] bg-[#EDF5F0] border border-[#5C8A74]/35 rounded-xl px-3 py-2">
+                  {statusMessage}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Barra inferior de acciones */}
+        <div className="px-4 sm:px-6 py-3.5 border-t border-[#EFE3DB] bg-[#FAF6F2] flex flex-col sm:flex-row gap-2.5 shrink-0">
+          <button
+            type="button"
+            data-testid="marketing-share-btn"
+            onClick={() => handleShareOrDownload(true)}
+            className="flex-1 px-4 py-3 rounded-xl bg-gradient-to-r from-[#C87A72] to-[#B86566] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md"
+          >
+            <Share2 size={17} />
+            <span>Compartir en Stories / TikTok / WhatsApp</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="marketing-download-btn"
+            onClick={() => handleShareOrDownload(false)}
+            className="px-4 py-3 rounded-xl bg-white hover:bg-[#FAF4EE] border border-[#E5C5BE] text-[#2A201D] text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+          >
+            <Download size={16} />
+            <span>Descargar PNG HD</span>
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
