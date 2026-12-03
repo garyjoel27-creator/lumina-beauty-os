@@ -33,9 +33,9 @@ export const MARKETING_TEMPLATES = [
   },
   {
     id: 'bono_promo',
-    label: 'Bono VIP',
-    badge: 'BONO ATELIER',
-    subtitle: 'Cartel elegante de bonos y packs del salón',
+    label: 'Promo / Producto',
+    badge: 'PROMO ATELIER',
+    subtitle: 'Sube foto de producto o bono y publícala para reservar',
   },
   {
     id: 'free_slot',
@@ -149,6 +149,12 @@ export function buildPublicBookingLink(shopSlug, origin = '') {
   const resolvedOrigin =
     origin || (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://lumina-beauty-gary.netlify.app');
   return buildCustomerPortalUrl(resolvedOrigin, cleanSlug);
+}
+
+export function buildPromoBookingLink(shopSlug, promoId = '', origin = '') {
+  const base = buildPublicBookingLink(shopSlug, origin);
+  const cleanId = String(promoId || '').trim();
+  return cleanId ? `${base}?promo=${encodeURIComponent(cleanId)}` : base;
 }
 
 /**
@@ -513,75 +519,135 @@ export async function renderMarketingPosterCanvas({
   } else if (templateId === 'bono_promo') {
     const centerX = W / 2;
     ctx.textAlign = 'center';
+    const promoImg = data.promoImageUrl ? await loadCanvasImage(data.promoImageUrl) : null;
 
     ctx.fillStyle = '#F7EAE7';
-    drawRoundedRect(ctx, centerX - 235, isPost ? 72 : 130, 470, 56, 28);
+    drawRoundedRect(ctx, centerX - 245, isPost ? 60 : 108, 490, 54, 27);
     ctx.fill();
     ctx.strokeStyle = '#E5C5BE';
     ctx.lineWidth = 2;
     ctx.stroke();
 
     ctx.fillStyle = roseDeep;
-    ctx.font = '700 23px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText('✦  BONO EXCLUSIVO ATELIER  ✦', centerX, isPost ? 109 : 167);
+    ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(
+      promoImg ? '✦  PROMOCIÓN & PRODUCTO DESTACADO  ✦' : '✦  BONO EXCLUSIVO ATELIER  ✦',
+      centerX,
+      isPost ? 95 : 144
+    );
 
     ctx.fillStyle = ink;
-    ctx.font = '700 42px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(shopName.slice(0, 34), centerX, isPost ? 188 : 272);
+    ctx.font = '700 40px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText(shopName.slice(0, 34), centerX, isPost ? 162 : 228);
 
-    const cardX = 76;
-    const cardW = W - 152;
-    const cardY = isPost ? 228 : 340;
-    const cardH = isPost ? 588 : 1060;
+    const cardX = 72;
+    const cardW = W - 144;
+    const cardY = isPost ? 194 : 276;
+    const cardH = isPost ? 640 : 1220;
 
     ctx.fillStyle = '#FFFDFB';
-    drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 42);
+    drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 40);
     ctx.fill();
     ctx.strokeStyle = champagne;
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    ctx.fillStyle = ink;
-    ctx.font = isPost ? '700 62px "Cormorant Garamond", Georgia, serif' : '700 80px "Cormorant Garamond", Georgia, serif';
-    const titleLines = wrapTextLines(ctx, data.title || presets.bonoPresets[0].title, cardW - 96, 2);
-    const titleStartY = isPost ? cardY + 115 : cardY + 190;
-    titleLines.forEach((line, idx) => {
-      ctx.fillText(line, centerX, titleStartY + idx * (isPost ? 72 : 88));
-    });
+    if (promoImg) {
+      const imgPad = 28;
+      const imgW = cardW - imgPad * 2;
+      const imgH = isPost ? 315 : 620;
+      const imgX = cardX + imgPad;
+      const imgY = cardY + imgPad;
 
-    const priceY = isPost ? cardY + 290 : cardY + 475;
-    const pillW = 360;
-    const pillH = isPost ? 124 : 156;
-    const priceGrad = ctx.createLinearGradient(centerX - pillW / 2, priceY, centerX + pillW / 2, priceY + pillH);
-    priceGrad.addColorStop(0, rose);
-    priceGrad.addColorStop(1, roseDeep);
-    ctx.fillStyle = priceGrad;
-    drawRoundedRect(ctx, centerX - pillW / 2, priceY, pillW, pillH, 32);
-    ctx.fill();
+      ctx.save();
+      drawRoundedRect(ctx, imgX, imgY, imgW, imgH, 28);
+      ctx.clip();
+      drawCoverImage(ctx, promoImg, imgX, imgY, imgW, imgH);
+      ctx.restore();
+      ctx.strokeStyle = '#E5C5BE';
+      ctx.lineWidth = 2.5;
+      drawRoundedRect(ctx, imgX, imgY, imgW, imgH, 28);
+      ctx.stroke();
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = isPost ? '800 74px "Plus Jakarta Sans", system-ui, sans-serif' : '800 92px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(String(data.price || presets.bonoPresets[0].price).slice(0, 12), centerX, priceY + (isPost ? 88 : 110));
+      if (String(data.price || '').trim()) {
+        const pW = 240;
+        const pH = 88;
+        const pX = imgX + imgW - pW - 22;
+        const pY = imgY + imgH - pH - 22;
+        const pGrad = ctx.createLinearGradient(pX, pY, pX + pW, pY + pH);
+        pGrad.addColorStop(0, rose);
+        pGrad.addColorStop(1, roseDeep);
+        ctx.fillStyle = pGrad;
+        drawRoundedRect(ctx, pX, pY, pW, pH, 24);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '800 48px "Plus Jakarta Sans", system-ui, sans-serif';
+        ctx.fillText(String(data.price).slice(0, 12), pX + pW / 2, pY + 61);
+      }
 
-    ctx.fillStyle = muted;
-    ctx.font = isPost ? '600 28px "Plus Jakarta Sans", system-ui, sans-serif' : '600 34px "Plus Jakarta Sans", system-ui, sans-serif';
-    const detailLines = wrapTextLines(
-      ctx,
-      data.detail || presets.bonoPresets[0].detail,
-      cardW - 110,
-      3
-    );
-    const detailY = priceY + pillH + (isPost ? 62 : 95);
-    detailLines.forEach((line, idx) => {
-      ctx.fillText(line, centerX, detailY + idx * (isPost ? 40 : 48));
-    });
+      const textStartY = imgY + imgH + (isPost ? 72 : 112);
+      ctx.fillStyle = ink;
+      ctx.font = isPost ? '700 50px "Cormorant Garamond", Georgia, serif' : '700 68px "Cormorant Garamond", Georgia, serif';
+      const titleLines = wrapTextLines(ctx, data.title || presets.bonoPresets[0].title, cardW - 84, 2);
+      titleLines.forEach((line, idx) => {
+        ctx.fillText(line, centerX, textStartY + idx * (isPost ? 56 : 74));
+      });
 
-    const ctaY = cardY + cardH - (isPost ? 42 : 76);
-    ctx.fillStyle = roseDeep;
-    ctx.font = '700 26px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(String(data.cta || presets.bonoPresets[0].cta).slice(0, 50), centerX, ctaY);
+      const detY = textStartY + titleLines.length * (isPost ? 56 : 74) + (isPost ? 18 : 34);
+      ctx.fillStyle = muted;
+      ctx.font = isPost ? '600 25px "Plus Jakarta Sans", system-ui, sans-serif' : '600 31px "Plus Jakarta Sans", system-ui, sans-serif';
+      const detailLines = wrapTextLines(ctx, data.detail || '', cardW - 96, 3);
+      detailLines.forEach((line, idx) => {
+        ctx.fillText(line, centerX, detY + idx * (isPost ? 34 : 44));
+      });
 
-    const footerBaseY = isPost ? H - 140 : H - 290;
+      const ctaY = cardY + cardH - (isPost ? 32 : 56);
+      ctx.fillStyle = roseDeep;
+      ctx.font = '700 25px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText(String(data.cta || 'Toca el enlace y resérvalo al instante').slice(0, 50), centerX, ctaY);
+    } else {
+      ctx.fillStyle = ink;
+      ctx.font = isPost ? '700 62px "Cormorant Garamond", Georgia, serif' : '700 80px "Cormorant Garamond", Georgia, serif';
+      const titleLines = wrapTextLines(ctx, data.title || presets.bonoPresets[0].title, cardW - 96, 2);
+      const titleStartY = isPost ? cardY + 125 : cardY + 220;
+      titleLines.forEach((line, idx) => {
+        ctx.fillText(line, centerX, titleStartY + idx * (isPost ? 72 : 88));
+      });
+
+      const priceY = isPost ? cardY + 295 : cardY + 510;
+      const pillW = 360;
+      const pillH = isPost ? 124 : 156;
+      const priceGrad = ctx.createLinearGradient(centerX - pillW / 2, priceY, centerX + pillW / 2, priceY + pillH);
+      priceGrad.addColorStop(0, rose);
+      priceGrad.addColorStop(1, roseDeep);
+      ctx.fillStyle = priceGrad;
+      drawRoundedRect(ctx, centerX - pillW / 2, priceY, pillW, pillH, 32);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = isPost ? '800 74px "Plus Jakarta Sans", system-ui, sans-serif' : '800 92px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText(String(data.price || presets.bonoPresets[0].price).slice(0, 12), centerX, priceY + (isPost ? 88 : 110));
+
+      ctx.fillStyle = muted;
+      ctx.font = isPost ? '600 28px "Plus Jakarta Sans", system-ui, sans-serif' : '600 34px "Plus Jakarta Sans", system-ui, sans-serif';
+      const detailLines = wrapTextLines(
+        ctx,
+        data.detail || presets.bonoPresets[0].detail,
+        cardW - 110,
+        3
+      );
+      const detailY = priceY + pillH + (isPost ? 62 : 95);
+      detailLines.forEach((line, idx) => {
+        ctx.fillText(line, centerX, detailY + idx * (isPost ? 40 : 48));
+      });
+
+      const ctaY = cardY + cardH - (isPost ? 42 : 76);
+      ctx.fillStyle = roseDeep;
+      ctx.font = '700 26px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText(String(data.cta || presets.bonoPresets[0].cta).slice(0, 50), centerX, ctaY);
+    }
+
+    const footerBaseY = isPost ? H - 150 : H - 275;
     ctx.fillStyle = ink;
     drawRoundedRect(ctx, 110, footerBaseY, W - 220, 74, 22);
     ctx.fill();

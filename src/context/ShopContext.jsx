@@ -396,6 +396,46 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
     [activeShopSlug, storage]
   );
 
+  const updateShopMarketingPromos = useCallback(
+    async (nextPromos = []) => {
+      const cleanList = Array.isArray(nextPromos) ? nextPromos : [];
+      setActiveShop((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, marketingPromos: cleanList, updatedAt: Date.now() };
+        try {
+          storage.setItem(`lumina_beauty_${activeShopSlug}_config`, JSON.stringify(updated));
+        } catch {
+          // ignore
+        }
+        return updated;
+      });
+      if (!isPublicRoute) {
+        const res = await dispatchSalonAction(
+          activeShopSlug,
+          resolvedPin,
+          'update_shop_schedule',
+          { marketingPromos: cleanList },
+          { storage, fetch: customFetch }
+        );
+        if (res?.config && Array.isArray(res.config.marketingPromos)) {
+          setActiveShop((prev) => {
+            if (!prev) return prev;
+            const synced = { ...prev, marketingPromos: res.config.marketingPromos };
+            try {
+              storage.setItem(`lumina_beauty_${activeShopSlug}_config`, JSON.stringify(synced));
+            } catch {
+              // ignore
+            }
+            return synced;
+          });
+        }
+        return res;
+      }
+      return { success: true };
+    },
+    [activeShopSlug, resolvedPin, isPublicRoute, storage, customFetch]
+  );
+
   const toggleWalkInOpen = useCallback(() => {
     const nextWalkIn = !(activeShop?.walkInOpen !== false);
     setActiveShop((prev) => {
@@ -642,6 +682,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
       verifyAndUnlockShopPin,
       forceSyncNow,
       updateLocalShopSchedule,
+      updateShopMarketingPromos,
       toggleWalkInOpen,
       activeThemeId,
       setShopTheme,
@@ -668,6 +709,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
       verifyAndUnlockShopPin,
       forceSyncNow,
       updateLocalShopSchedule,
+      updateShopMarketingPromos,
       toggleWalkInOpen,
       activeThemeId,
       setShopTheme,

@@ -38,6 +38,7 @@ import {
   savePublicClientProfile,
   getActiveBarbers,
 } from '../lib/shopUtils';
+import { soundFx } from '../lib/soundFx';
 
 const CATEGORY_LABELS = {
   all: 'Todos',
@@ -122,6 +123,47 @@ const PublicBookingView = () => {
   const [copiedPortalLink, setCopiedPortalLink] = useState(false);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
   const [currentStep, setCurrentStep] = useState(1); // 1: Servicio, 2: Día y Hora, 3: Tus Datos y Confirmar
+  const [selectedPromo, setSelectedPromo] = useState(null);
+
+  const marketingPromos = useMemo(
+    () =>
+      Array.isArray(shop?.marketingPromos)
+        ? shop.marketingPromos.filter((p) => p && p.active !== false)
+        : [],
+    [shop?.marketingPromos]
+  );
+
+  const handleSelectPromo = (promo) => {
+    if (!promo) return;
+    soundFx.playClick();
+    setSelectedPromo(promo);
+    if (promo.serviceId && services.some((s) => s.id === promo.serviceId)) {
+      setSelectedServiceId(promo.serviceId);
+    }
+    const promoTag = `Promo / Producto: ${promo.title}${promo.price ? ` (${promo.price})` : ''}`;
+    setNotes((prev) => {
+      const cleanPrev = String(prev || '').trim();
+      if (!cleanPrev || cleanPrev.startsWith('Promo / Producto:')) return promoTag;
+      return `${promoTag} · ${cleanPrev}`;
+    });
+    setBookingMode('appointment');
+    setCurrentStep(2);
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || marketingPromos.length === 0 || selectedPromo) return;
+    const promoParam = new URLSearchParams(window.location.search).get('promo');
+    if (!promoParam) return;
+    const match = marketingPromos.find((p) => String(p.id) === String(promoParam));
+    if (match) {
+      setSelectedPromo(match);
+      if (match.serviceId && services.some((s) => s.id === match.serviceId)) {
+        setSelectedServiceId(match.serviceId);
+      }
+      const promoTag = `Promo / Producto: ${match.title}${match.price ? ` (${match.price})` : ''}`;
+      setNotes((prev) => (String(prev || '').trim() ? prev : promoTag));
+    }
+  }, [marketingPromos, selectedPromo, services]);
 
   const portalUrl = useMemo(() => buildCustomerPortalUrl('', slug), [slug]);
   const isInAppBrowser = useMemo(() => {
@@ -672,9 +714,93 @@ const PublicBookingView = () => {
               </div>
             )}
 
-            {/* PASO 1: Modo + Carta de Tratamientos */}
+            {selectedPromo && (
+              <div
+                data-testid="selected-promo-banner"
+                className="p-3.5 rounded-2xl bg-[#F7EAE7] border border-[#C87A72] flex items-center justify-between gap-2 text-left"
+              >
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#A65653] block">
+                    Promo / Producto seleccionado
+                  </span>
+                  <p className="text-xs font-bold text-[#2A201D] truncate">
+                    {selectedPromo.title} {selectedPromo.price ? `· ${selectedPromo.price}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPromo(null)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-[#E5C5BE] text-[11px] font-bold text-[#6E5A54] hover:text-[#2A201D] shrink-0 cursor-pointer"
+                >
+                  Quitar
+                </button>
+              </div>
+            )}
+
+            {/* PASO 1: Promos Destacadas + Modo + Carta de Tratamientos */}
             {currentStep === 1 && (
               <div className="space-y-4">
+                {marketingPromos.length > 0 && (
+                  <div
+                    data-testid="public-marketing-promos"
+                    className="pearl-card p-4 space-y-3 text-left border-[#E5C5BE]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#A65653] flex items-center gap-1.5">
+                        <Sparkles size={14} />
+                        <span>Promociones y Productos Destacados</span>
+                      </h3>
+                      <span className="text-[11px] text-[#6E5A54]">Toca para reservar</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {marketingPromos.map((promo) => (
+                        <div
+                          key={promo.id}
+                          className="rounded-2xl overflow-hidden bg-[#FFFDFB] border border-[#E9D9CF] hover:border-[#C87A72] transition-all flex flex-col shadow-xs"
+                        >
+                          {promo.imageUrl && (
+                            <div className="relative h-36 w-full bg-[#FAF6F2] overflow-hidden">
+                              <img
+                                src={promo.imageUrl}
+                                alt={promo.title}
+                                className="w-full h-full object-cover"
+                              />
+                              {promo.price && (
+                                <span className="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-[#C87A72] text-white text-xs font-bold shadow-sm">
+                                  {promo.price}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <div className="p-3 flex-1 flex flex-col justify-between gap-2.5">
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="text-sm font-serif font-bold text-[#2A201D] leading-snug">{promo.title}</p>
+                                {!promo.imageUrl && promo.price && (
+                                  <span className="px-2 py-0.5 rounded-md bg-[#C87A72] text-white text-xs font-bold shrink-0">
+                                    {promo.price}
+                                  </span>
+                                )}
+                              </div>
+                              {promo.detail && (
+                                <p className="text-xs text-[#6E5A54] mt-1 line-clamp-2">{promo.detail}</p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="public-promo-book-btn"
+                              onClick={() => handleSelectPromo(promo)}
+                              className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#C87A72] to-[#B86566] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                            >
+                              <span>Reservar esta promo →</span>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className={`pearl-card p-1.5 grid ${walkInAllowed ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
                   <button
                     type="button"

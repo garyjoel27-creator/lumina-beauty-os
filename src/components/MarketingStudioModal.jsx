@@ -14,6 +14,8 @@ import {
   ShieldAlert,
   Upload,
   Trash2,
+  Globe,
+  Link2,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { useClients } from '../context/ClientContext';
@@ -24,6 +26,7 @@ import {
   getBeautyMarketingPresets,
   getClientMarketingPhotos,
   buildMarketingCaption,
+  buildPromoBookingLink,
   renderMarketingPosterCanvas,
   shareOrDownloadMarketingPoster,
 } from '../lib/marketingStudioUtils';
@@ -36,7 +39,7 @@ const TEMPLATE_ICONS = {
 };
 
 export default function MarketingStudioModal({ isOpen, onClose }) {
-  const { activeShop, activeShopSlug, activeVertical } = useShop();
+  const { activeShop, activeShopSlug, activeVertical, updateShopMarketingPromos } = useShop();
   const { clients } = useClients();
   const presets = useMemo(() => getBeautyMarketingPresets(activeVertical), [activeVertical]);
 
@@ -53,6 +56,10 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
   const [bonoPrice, setBonoPrice] = useState(presets.bonoPresets[0].price);
   const [bonoDetail, setBonoDetail] = useState(presets.bonoPresets[0].detail);
   const [bonoCta, setBonoCta] = useState(presets.bonoPresets[0].cta);
+  const [promoImageUrl, setPromoImageUrl] = useState('');
+  const [promoServiceId, setPromoServiceId] = useState('');
+  const [isPublishingPromo, setIsPublishingPromo] = useState(false);
+  const [copiedPromoId, setCopiedPromoId] = useState('');
 
   const [slotLabel, setSlotLabel] = useState(presets.slotPresets[0].slotLabel);
   const [slotService, setSlotService] = useState(presets.slotPresets[0].serviceName);
@@ -65,6 +72,16 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
 
   const beforeInputRef = useRef(null);
   const afterInputRef = useRef(null);
+  const promoInputRef = useRef(null);
+
+  const publishedPromos = useMemo(
+    () => (Array.isArray(activeShop?.marketingPromos) ? activeShop.marketingPromos.filter((p) => p && p.active !== false) : []),
+    [activeShop?.marketingPromos]
+  );
+  const shopServices = useMemo(
+    () => (Array.isArray(activeShop?.services) ? activeShop.services : []),
+    [activeShop?.services]
+  );
 
   // Sincronizar textos por defecto al cambiar entre edición Uñas y Peluquería/Estética
   useEffect(() => {
@@ -120,6 +137,7 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
         price: bonoPrice,
         detail: bonoDetail,
         cta: bonoCta,
+        promoImageUrl,
       };
     }
     return {
@@ -137,6 +155,7 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
     bonoPrice,
     bonoDetail,
     bonoCta,
+    promoImageUrl,
     slotLabel,
     slotService,
     slotNote,
@@ -203,13 +222,71 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
   const handlePhotoUpload = async (file, slot) => {
     if (!file) return;
     try {
-      const compressed = await compressImageToDataUrl(file, 1080, 0.84);
-      setSelectedClientId('');
-      if (slot === 'before') setBeforeUrl(compressed);
-      else setAfterUrl(compressed);
+      const compressed = await compressImageToDataUrl(file, 960, 0.82);
+      if (slot === 'promo') {
+        setPromoImageUrl(compressed);
+      } else {
+        setSelectedClientId('');
+        if (slot === 'before') setBeforeUrl(compressed);
+        else setAfterUrl(compressed);
+      }
       soundFx.playClick();
     } catch {
       setStatusMessage('No se pudo leer la imagen seleccionada.');
+    }
+  };
+
+  const handlePublishPromoToWeb = async () => {
+    const cleanTitle = String(bonoTitle || '').trim();
+    if (!cleanTitle) {
+      setStatusMessage('Escribe un título para tu producto o promoción.');
+      return;
+    }
+    soundFx.playClick();
+    setIsPublishingPromo(true);
+    setStatusMessage('');
+    try {
+      const newPromo = {
+        id: `promo-${Date.now()}`,
+        title: cleanTitle,
+        price: String(bonoPrice || '').trim(),
+        detail: String(bonoDetail || '').trim(),
+        cta: String(bonoCta || 'Picar y reservar').trim(),
+        serviceId: promoServiceId || '',
+        imageUrl: promoImageUrl || '',
+        active: true,
+        createdAt: Date.now(),
+      };
+      const nextList = [newPromo, ...publishedPromos].slice(0, 8);
+      if (typeof updateShopMarketingPromos === 'function') {
+        await updateShopMarketingPromos(nextList);
+      }
+      setStatusMessage('¡Publicada! Tus clientas ya pueden verla y picar para reservar en tu página de reservas.');
+    } catch {
+      setStatusMessage('No se pudo publicar la promoción. Inténtalo de nuevo.');
+    } finally {
+      setIsPublishingPromo(false);
+    }
+  };
+
+  const handleRemovePublishedPromo = async (promoId) => {
+    soundFx.playClick();
+    const nextList = publishedPromos.filter((p) => p.id !== promoId);
+    if (typeof updateShopMarketingPromos === 'function') {
+      await updateShopMarketingPromos(nextList);
+    }
+    setStatusMessage('Promoción retirada de tu página de reservas.');
+  };
+
+  const handleCopyPromoDirectLink = async (promoId) => {
+    soundFx.playClick();
+    const link = buildPromoBookingLink(activeShopSlug, promoId);
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedPromoId(promoId);
+      setTimeout(() => setCopiedPromoId(''), 2000);
+    } catch {
+      setStatusMessage(link);
     }
   };
 
@@ -574,6 +651,40 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
                   </div>
 
                   <div>
+                    <span className="text-xs font-bold text-[#6E5A54] block mb-1.5">
+                      Foto de producto, tratamiento o promoción (opcional)
+                    </span>
+                    <input
+                      ref={promoInputRef}
+                      data-testid="marketing-promo-photo-input"
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handlePhotoUpload(e.target.files?.[0], 'promo')}
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => promoInputRef.current?.click()}
+                        className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] hover:bg-[#F4EAE3] border border-[#E9D9CF] text-xs font-bold text-[#2A201D] flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Upload size={14} className="text-[#C87A72]" />
+                        <span>{promoImageUrl ? 'Cambiar foto de producto/promo' : 'Subir foto de producto o promo'}</span>
+                      </button>
+                      {promoImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPromoImageUrl('')}
+                          className="px-3 py-2.5 rounded-xl bg-[#FDECEB] hover:bg-[#FADBD8] border border-[#E8B2AE] text-[#9E3836] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                          <span>Quitar</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
                     <label className="text-xs font-bold text-[#4A3934] block mb-1">
                       Llamada a la acción
                     </label>
@@ -585,6 +696,92 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
                     />
                   </div>
+
+                  {shopServices.length > 0 && (
+                    <div>
+                      <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                        Al picar en tu web, reservar el servicio (opcional)
+                      </label>
+                      <select
+                        value={promoServiceId}
+                        onChange={(e) => setPromoServiceId(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-sm text-[#2A201D] focus:outline-none focus:border-[#C87A72]"
+                      >
+                        <option value="">Reserva general (anotar esta promo/producto en la cita)</option>
+                        {shopServices.map((svc) => (
+                          <option key={svc.id} value={svc.id}>
+                            {svc.name} ({svc.price}€)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="marketing-publish-promo-btn"
+                    disabled={isPublishingPromo}
+                    onClick={handlePublishPromoToWeb}
+                    className="w-full px-4 py-3 rounded-xl bg-[#F7EAE7] hover:bg-[#F2DDD8] border border-[#C87A72] text-[#A65653] text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    <Globe size={15} />
+                    <span>
+                      {isPublishingPromo
+                        ? 'Publicando en tu página de reservas...'
+                        : 'Publicar en mi web de reservas (picar y reservar)'}
+                    </span>
+                  </button>
+
+                  {publishedPromos.length > 0 && (
+                    <div className="p-3 rounded-2xl bg-[#FAF6F2] border border-[#E9D9CF] space-y-2">
+                      <span className="text-xs font-bold text-[#A65653] block">
+                        Activas en tu web /r/{activeShopSlug} ({publishedPromos.length})
+                      </span>
+                      <div className="space-y-2 max-h-40 overflow-y-auto">
+                        {publishedPromos.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border border-[#E9D9CF]"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {p.imageUrl && (
+                                <img
+                                  src={p.imageUrl}
+                                  alt={p.title}
+                                  className="w-10 h-10 rounded-lg object-cover border border-[#E6D5CA] shrink-0"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-[#2A201D] truncate">{p.title}</p>
+                                <p className="text-[11px] text-[#A65653] font-semibold truncate">{p.price || 'Promoción'}</p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleCopyPromoDirectLink(p.id)}
+                                className="px-2 py-1.5 rounded-lg bg-[#FAF6F2] hover:bg-[#F7EAE7] border border-[#E9D9CF] text-[11px] font-bold text-[#A65653] flex items-center gap-1 cursor-pointer"
+                                title="Copiar enlace directo a esta promo"
+                              >
+                                {copiedPromoId === p.id ? <Check size={12} /> : <Link2 size={12} />}
+                                <span>{copiedPromoId === p.id ? 'Copiado' : 'Enlace'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="marketing-unpublish-promo-btn"
+                                onClick={() => handleRemovePublishedPromo(p.id)}
+                                className="p-1.5 rounded-lg bg-[#FDECEB] hover:bg-[#FADBD8] text-[#9E3836] cursor-pointer"
+                                title="Quitar de tu web"
+                                aria-label="Quitar promo"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -23,6 +23,7 @@ import {
   getCanvasDimensions,
   getClientMarketingPhotos,
   buildMarketingCaption,
+  buildPromoBookingLink,
   buildMarketingFilename,
 } from '../src/lib/marketingStudioUtils.js';
 import {
@@ -1467,6 +1468,67 @@ await test('30. Estudio Marketing 9:16 templates, vertical separation (ZERO nail
   assert.equal(consented.hasMarketingConsent, true);
   assert.equal(consented.afterUrl, 'data:image/png;base64,BBB');
   assert.equal(buildMarketingFilename('bono_promo', 'story', 'campodonico-nails'), 'campodonico-nails-bono_promo-9x16.png');
+  assert.equal(
+    buildPromoBookingLink('campodonico-nails', 'promo-oil', 'https://lumina-beauty-gary.netlify.app'),
+    'https://lumina-beauty-gary.netlify.app/r/campodonico-nails?promo=promo-oil'
+  );
+  const defaultEngine = new SyncEngine({ shopSlug: 'campodonico-nails' });
+  assert.equal(defaultEngine.pollIntervalMs, 60000);
+});
+
+await test('31. Marketing Promos with photo offload to signed Blobs, expose in /public-state & clean up on removal', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  await getShopConfig(slug);
+  const SAMPLE_PNG =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  const pubRes = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'update_shop_schedule',
+        payload: {
+          marketingPromos: [
+            {
+              id: 'promo-spa-1',
+              title: 'Aceite Cutículas + Manicura Spa',
+              price: '42€',
+              detail: 'Edición limitada del atelier',
+              imageUrl: `data:image/png;base64,${SAMPLE_PNG}`,
+              active: true,
+            },
+          ],
+        },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(pubRes.status, 200);
+  const pubData = await pubRes.json();
+  const savedPromo = pubData.config.marketingPromos[0];
+  assert.equal(savedPromo.imageUrl.startsWith(`/api/shops/${slug}/media/`), true);
+
+  const imgOk = await syncHandler(new Request(`http://localhost${savedPromo.imageUrl}`), {});
+  assert.equal(imgOk.status, 200);
+
+  const pubState = await (
+    await bookingHandler(new Request(`http://localhost/api/shops/${slug}/public-state`), { params: { shopSlug: slug } })
+  ).json();
+  assert.equal(pubState.shop.marketingPromos.length, 1);
+  assert.equal(pubState.shop.marketingPromos[0].title, 'Aceite Cutículas + Manicura Spa');
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'update_shop_schedule', payload: { marketingPromos: [] } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  const imgGone = await syncHandler(new Request(`http://localhost${savedPromo.imageUrl}`), {});
+  assert.equal(imgGone.status, 404);
 });
 
 console.log(`\n---------------------------------------------------------------------`);

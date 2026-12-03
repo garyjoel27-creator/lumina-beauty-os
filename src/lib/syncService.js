@@ -341,7 +341,7 @@ export class SyncEngine {
   constructor(options = {}) {
     this.shopSlug = options.shopSlug || 'campodonico-nails';
     this.pin = options.pin || '';
-    this.pollIntervalMs = options.pollIntervalMs || 20000;
+    this.pollIntervalMs = options.pollIntervalMs || 60000; // 60s background sync (+ instant sync on focus/mutation)
     this.storage = getEffectiveStorage(options.storage);
     this.fetch = options.fetch || (typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null);
     this.apiBase = options.apiBase || '';

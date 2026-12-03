@@ -285,6 +285,9 @@ export default async function handler(request, context) {
         barbers: specialists,
         services: shop.services,
         schedule: shop.schedule,
+        marketingPromos: Array.isArray(shop.marketingPromos)
+          ? shop.marketingPromos.filter((p) => p && p.active !== false)
+          : [],
         updatedAt: shop.updatedAt || 0,
       },
       date: targetDate,

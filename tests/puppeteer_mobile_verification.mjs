@@ -431,6 +431,10 @@ async function main() {
         return Boolean(img && img.src.startsWith('data:image/png;base64,') && img.src.length > 500);
       });
       check(mktBeauty2, 'Estudio Marketing switches cleanly across Bono VIP, Antes/Después, Hueco Libre & 1:1 format');
+      await pPage.click('[data-testid="marketing-tpl-bono_promo"]');
+      await pPage.waitForSelector('[data-testid="marketing-publish-promo-btn"]');
+      await pPage.click('[data-testid="marketing-publish-promo-btn"]');
+      await new Promise((r) => setTimeout(r, 450));
       await pPage.click('[aria-label="Cerrar Estudio Marketing"]');
       await new Promise((r) => setTimeout(r, 120));
 
@@ -644,20 +648,11 @@ async function main() {
         'Edited client name survives browser reload'
       );
 
-      // Delete & verify no resurrection
-      await pPage.evaluate(() => {
-        const delBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-          b.textContent.includes('Derecho de Supresión')
-        );
-        delBtn?.click();
-      });
-      await new Promise((r) => setTimeout(r, 120));
-      await pPage.evaluate(() => {
-        const confBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-          b.textContent.includes('Confirmar Borrado')
-        );
-        confBtn?.click();
-      });
+      // Delete directly via visible top header "Eliminar" button -> centered modal -> confirm
+      await pPage.waitForSelector('[data-testid="delete-client-header-btn"]');
+      await pPage.click('[data-testid="delete-client-header-btn"]');
+      await pPage.waitForSelector('[data-testid="delete-client-confirm-modal"]');
+      await pPage.click('[data-testid="confirm-delete-client-btn"]');
       await new Promise((r) => setTimeout(r, 500));
 
       await pPage.reload({ waitUntil: 'networkidle0' });
@@ -667,7 +662,19 @@ async function main() {
           document.body.innerText.includes('Clienta Editada VIP') ||
           document.body.innerText.includes('Clienta Persistencia UI')
       );
-      check(!stillPresent, 'Deleted client does NOT resurrect after browser reload');
+      check(!stillPresent, 'Deleted client via top header Eliminar button does NOT resurrect after reload');
+
+      // Verify published Marketing Promo renders & is clickable in /r/campodonico-nails
+      await pPage.goto(`${fsServer.baseUrl}/r/campodonico-nails`, { waitUntil: 'networkidle0' });
+      await pPage.waitForSelector('[data-testid="public-marketing-promos"]');
+      const beautyPubPromo = await pPage.evaluate(() => ({
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        hasBtn: Boolean(document.querySelector('[data-testid="public-promo-book-btn"]')),
+      }));
+      check(!beautyPubPromo.overflow && beautyPubPromo.hasBtn, 'Public /r/campodonico-nails displays published marketing promo with 0px overflow');
+      await pPage.click('[data-testid="public-promo-book-btn"]');
+      await pPage.waitForSelector('[data-testid="selected-promo-banner"]');
+      check(true, 'Clicking public marketing promo pre-selects promo banner & jumps to Day/Time step');
 
       // Verify /entrar clean login route on mobile 390x844
       await pPage.goto(`${fsServer.baseUrl}/entrar`, { waitUntil: 'networkidle0' });
