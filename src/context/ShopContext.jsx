@@ -186,7 +186,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
     const fetchFn = customFetch || (typeof fetch !== 'undefined' ? fetch : null);
     if (!activeShopSlug || !fetchFn) return;
     let cancelled = false;
-    fetchFn(`/api/shops/${encodeURIComponent(activeShopSlug)}/public-state`)
+    fetchFn(`/api/shops/${encodeURIComponent(activeShopSlug)}/public-state`, { cache: 'no-store' })
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         return { ok: res.ok, status: res.status, data };

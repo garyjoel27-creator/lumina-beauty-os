@@ -144,9 +144,15 @@ const PublicBookingView = () => {
       }
     };
     window.addEventListener('focus', bump);
-    const timer = setInterval(bump, 60000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', bump);
+    }
+    const timer = setInterval(bump, 30000);
     return () => {
       window.removeEventListener('focus', bump);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', bump);
+      }
       clearInterval(timer);
     };
   }, []);
@@ -295,7 +301,7 @@ const PublicBookingView = () => {
   useEffect(() => {
     if (!slug || !selectedDate) return;
     let cancelled = false;
-    fetch(`/api/shops/${encodeURIComponent(slug)}/public-state?date=${encodeURIComponent(selectedDate)}`)
+    fetch(`/api/shops/${encodeURIComponent(slug)}/public-state?date=${encodeURIComponent(selectedDate)}`, { cache: 'no-store' })
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         return { ok: res.ok, status: res.status, data };

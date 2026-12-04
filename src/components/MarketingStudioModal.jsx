@@ -258,10 +258,17 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
         createdAt: Date.now(),
       };
       const nextList = [newPromo, ...publishedPromos].slice(0, 8);
-      if (typeof updateShopMarketingPromos === 'function') {
-        await updateShopMarketingPromos(nextList);
+      const res =
+        typeof updateShopMarketingPromos === 'function'
+          ? await updateShopMarketingPromos(nextList)
+          : { success: false };
+      if (!res?.queued && (res?.action === 'update_shop_schedule' || res?.config || res?.success)) {
+        setStatusMessage('¡Publicada en la nube! Tus clientas ya la ven en directo en tu web de reservas.');
+      } else if (res?.queued) {
+        setStatusMessage('Guardada en este dispositivo. Conéctate o desbloquea el PIN para sincronizarla con tus clientas.');
+      } else {
+        setStatusMessage('Publicada en tu ficha local. Revisa la conexión para sincronizar con el portal.');
       }
-      setStatusMessage('¡Publicada! Tus clientas ya pueden verla y picar para reservar en tu página de reservas.');
     } catch {
       setStatusMessage('No se pudo publicar la promoción. Inténtalo de nuevo.');
     } finally {
