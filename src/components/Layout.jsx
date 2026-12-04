@@ -328,7 +328,7 @@ const Layout = () => {
                     </div>
                     <div className="min-w-0">
                       <span className="text-sm font-bold text-[#2A201D] block leading-tight">Estudio Marketing 9:16</span>
-                      <span className="text-xs text-[#8E4742] block truncate">Carteles IG, TikTok &amp; Bonos</span>
+                      <span className="text-xs text-[#8E4742] block truncate">Publicar en Citas &amp; Carteles Redes</span>
                     </div>
                   </button>
 
@@ -772,7 +772,7 @@ const Layout = () => {
                   </div>
                   <div className="min-w-0">
                     <span className="text-sm font-bold text-[#2A201D] block leading-tight">Estudio Marketing 9:16</span>
-                    <span className="text-xs text-[#8E4742] block truncate">Carteles Antes/Después, Bonos y Huecos para IG/TikTok</span>
+                    <span className="text-xs text-[#8E4742] block truncate">Publicar en el Tablón de Citas + Carteles IG/WhatsApp</span>
                   </div>
                 </button>
                 <button

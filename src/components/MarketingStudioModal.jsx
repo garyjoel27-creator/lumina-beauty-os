@@ -237,9 +237,33 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
   };
 
   const handlePublishPromoToWeb = async () => {
-    const cleanTitle = String(bonoTitle || '').trim();
-    if (!cleanTitle) {
-      setStatusMessage('Escribe un título para tu producto o promoción.');
+    const promoPayload =
+      templateId === 'free_slot'
+        ? {
+            title: String(slotService || 'Hueco Libre Hoy').trim(),
+            price: String(slotLabel || '').trim(),
+            detail: String(slotNote || '').trim(),
+            cta: 'Reservar hueco',
+            imageUrl: promoImageUrl || '',
+          }
+        : templateId === 'before_after'
+        ? {
+            title: String(baService || 'Resultado Destacado').trim(),
+            price: String(bonoPrice || 'Promo Look').trim(),
+            detail: String(baDetail || '').trim(),
+            cta: 'Reservar este look',
+            imageUrl: afterUrl || beforeUrl || promoImageUrl || '',
+          }
+        : {
+            title: String(bonoTitle || '').trim(),
+            price: String(bonoPrice || '').trim(),
+            detail: String(bonoDetail || '').trim(),
+            cta: String(bonoCta || 'Picar y reservar').trim(),
+            imageUrl: promoImageUrl || '',
+          };
+
+    if (!promoPayload.title) {
+      setStatusMessage('Escribe un título para tu oferta o promoción antes de publicar.');
       return;
     }
     soundFx.playClick();
@@ -248,12 +272,8 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
     try {
       const newPromo = {
         id: `promo-${Date.now()}`,
-        title: cleanTitle,
-        price: String(bonoPrice || '').trim(),
-        detail: String(bonoDetail || '').trim(),
-        cta: String(bonoCta || 'Picar y reservar').trim(),
+        ...promoPayload,
         serviceId: promoServiceId || '',
-        imageUrl: promoImageUrl || '',
         active: true,
         createdAt: Date.now(),
       };
@@ -362,7 +382,7 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
                 Estudio Marketing 9:16
               </h2>
               <p className="text-xs text-[#6E5A54] truncate">
-                Carteles HD listos para Stories, TikTok y WhatsApp
+                Publica en tu Tablón de Clientas y comparte en redes
               </p>
             </div>
           </div>
@@ -432,8 +452,8 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
         {/* Cuerpo scrollable */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-            {/* Vista previa */}
-            <div className="md:col-span-5 flex flex-col items-center">
+            {/* Vista previa (en móvil va debajo del formulario para no tapar los botones) */}
+            <div className="md:col-span-5 order-2 md:order-1 flex flex-col items-center">
               <div
                 className={`w-full max-w-[270px] sm:max-w-[300px] rounded-2xl overflow-hidden border border-[#E6D5CA] bg-[#FAF6F2] shadow-md relative flex items-center justify-center ${
                   ratioId === 'post' ? 'aspect-square' : 'aspect-[9/16]'
@@ -462,8 +482,66 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
               </p>
             </div>
 
-            {/* Editor compacto */}
-            <div className="md:col-span-7 space-y-4">
+            {/* Editor compacto (primero en móvil) */}
+            <div className="md:col-span-7 order-1 md:order-2 space-y-4">
+              {/* Estado en directo de tu Tablón público /r/slug */}
+              <div className="p-3 rounded-2xl bg-[#FAF6F2] border border-[#E5C5BE] space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-[#A65653] flex items-center gap-1.5">
+                    <Globe size={14} />
+                    <span>Tablón en tu web /r/{activeShopSlug} ({publishedPromos.length} activas)</span>
+                  </span>
+                </div>
+                {publishedPromos.length === 0 ? (
+                  <p className="text-[11px] text-[#6E5A54] leading-relaxed">
+                    Aún no hay ofertas publicadas. Configura tu promo aquí y pulsa <strong className="text-[#A65653]">Guardar y Publicar en Tablón Clientes</strong> abajo.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-36 overflow-y-auto">
+                    {publishedPromos.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border border-[#E9D9CF]"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {p.imageUrl && (
+                            <img
+                              src={p.imageUrl}
+                              alt={p.title}
+                              className="w-9 h-9 rounded-lg object-cover border border-[#E6D5CA] shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#2A201D] truncate">{p.title}</p>
+                            <p className="text-[11px] text-[#A65653] font-semibold truncate">{p.price || 'Promoción'}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyPromoDirectLink(p.id)}
+                            className="px-2 py-1.5 rounded-lg bg-[#FAF6F2] hover:bg-[#F7EAE7] border border-[#E9D9CF] text-[11px] font-bold text-[#A65653] flex items-center gap-1 cursor-pointer"
+                            title="Copiar enlace directo a esta promo"
+                          >
+                            {copiedPromoId === p.id ? <Check size={12} /> : <Link2 size={12} />}
+                            <span>{copiedPromoId === p.id ? 'Copiado' : 'Enlace'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="marketing-unpublish-promo-btn"
+                            onClick={() => handleRemovePublishedPromo(p.id)}
+                            className="p-1.5 rounded-lg bg-[#FDECEB] hover:bg-[#FADBD8] text-[#9E3836] cursor-pointer"
+                            title="Quitar de tu web"
+                            aria-label="Quitar promo"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
               {templateId === 'before_after' && (
                 <div className="space-y-3.5">
                   {clientsWithPhotos.length > 0 && (
@@ -723,72 +801,6 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
                       </select>
                     </div>
                   )}
-
-                  <button
-                    type="button"
-                    data-testid="marketing-publish-promo-btn"
-                    disabled={isPublishingPromo}
-                    onClick={handlePublishPromoToWeb}
-                    className="w-full px-4 py-3 rounded-xl bg-[#F7EAE7] hover:bg-[#F2DDD8] border border-[#C87A72] text-[#A65653] text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
-                  >
-                    <Globe size={15} />
-                    <span>
-                      {isPublishingPromo
-                        ? 'Publicando en tu página de reservas...'
-                        : 'Publicar en mi web de reservas (picar y reservar)'}
-                    </span>
-                  </button>
-
-                  {publishedPromos.length > 0 && (
-                    <div className="p-3 rounded-2xl bg-[#FAF6F2] border border-[#E9D9CF] space-y-2">
-                      <span className="text-xs font-bold text-[#A65653] block">
-                        Activas en tu web /r/{activeShopSlug} ({publishedPromos.length})
-                      </span>
-                      <div className="space-y-2 max-h-40 overflow-y-auto">
-                        {publishedPromos.map((p) => (
-                          <div
-                            key={p.id}
-                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border border-[#E9D9CF]"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              {p.imageUrl && (
-                                <img
-                                  src={p.imageUrl}
-                                  alt={p.title}
-                                  className="w-10 h-10 rounded-lg object-cover border border-[#E6D5CA] shrink-0"
-                                />
-                              )}
-                              <div className="min-w-0">
-                                <p className="text-xs font-bold text-[#2A201D] truncate">{p.title}</p>
-                                <p className="text-[11px] text-[#A65653] font-semibold truncate">{p.price || 'Promoción'}</p>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleCopyPromoDirectLink(p.id)}
-                                className="px-2 py-1.5 rounded-lg bg-[#FAF6F2] hover:bg-[#F7EAE7] border border-[#E9D9CF] text-[11px] font-bold text-[#A65653] flex items-center gap-1 cursor-pointer"
-                                title="Copiar enlace directo a esta promo"
-                              >
-                                {copiedPromoId === p.id ? <Check size={12} /> : <Link2 size={12} />}
-                                <span>{copiedPromoId === p.id ? 'Copiado' : 'Enlace'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                data-testid="marketing-unpublish-promo-btn"
-                                onClick={() => handleRemovePublishedPromo(p.id)}
-                                className="p-1.5 rounded-lg bg-[#FDECEB] hover:bg-[#FADBD8] text-[#9E3836] cursor-pointer"
-                                title="Quitar de tu web"
-                                aria-label="Quitar promo"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -879,36 +891,56 @@ export default function MarketingStudioModal({ isOpen, onClose }) {
                 </p>
               </div>
 
-              {statusMessage && (
-                <p className="text-xs font-bold text-[#2D5744] bg-[#EDF5F0] border border-[#5C8A74]/35 rounded-xl px-3 py-2">
-                  {statusMessage}
-                </p>
-              )}
             </div>
           </div>
         </div>
 
-        {/* Barra inferior de acciones */}
-        <div className="px-4 sm:px-6 py-3.5 border-t border-[#EFE3DB] bg-[#FAF6F2] flex flex-col sm:flex-row gap-2.5 shrink-0">
-          <button
-            type="button"
-            data-testid="marketing-share-btn"
-            onClick={() => handleShareOrDownload(true)}
-            className="flex-1 px-4 py-3 rounded-xl bg-gradient-to-r from-[#C87A72] to-[#B86566] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md"
-          >
-            <Share2 size={17} />
-            <span>Compartir en Stories / TikTok / WhatsApp</span>
-          </button>
+        {/* Barra inferior fija SIEMPRE visible: Publicar en Tablón + Redes */}
+        <div className="px-4 sm:px-6 py-3 border-t border-[#EFE3DB] bg-[#FAF6F2] space-y-2 shrink-0">
+          {statusMessage && (
+            <p className="text-xs font-bold text-[#2D5744] bg-[#EDF5F0] border border-[#5C8A74]/35 rounded-xl px-3 py-2">
+              {statusMessage}
+            </p>
+          )}
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button
+              type="button"
+              data-testid="marketing-publish-promo-btn"
+              disabled={isPublishingPromo}
+              onClick={handlePublishPromoToWeb}
+              className="flex-1 px-4 py-3 rounded-xl bg-gradient-to-r from-[#C87A72] to-[#B86566] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md disabled:opacity-60"
+            >
+              <Globe size={17} />
+              <span>
+                {isPublishingPromo
+                  ? 'Guardando y publicando...'
+                  : 'Guardar y Publicar en Tablón Clientes'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="marketing-download-btn"
-            onClick={() => handleShareOrDownload(false)}
-            className="px-4 py-3 rounded-xl bg-white hover:bg-[#FAF4EE] border border-[#E5C5BE] text-[#2A201D] text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
-          >
-            <Download size={16} />
-            <span>Descargar PNG HD</span>
-          </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                data-testid="marketing-share-btn"
+                onClick={() => handleShareOrDownload(true)}
+                className="flex-1 sm:flex-initial px-3.5 py-2.5 sm:py-3 rounded-xl bg-white hover:bg-[#FAF4EE] border border-[#E5C5BE] text-[#6E5A54] text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Share2 size={15} />
+                <span>WhatsApp / IG / TikTok</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="marketing-download-btn"
+                onClick={() => handleShareOrDownload(false)}
+                className="px-3.5 py-2.5 sm:py-3 rounded-xl bg-white hover:bg-[#FAF4EE] border border-[#E5C5BE] text-[#2A201D] text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                title="Descargar imagen PNG HD"
+              >
+                <Download size={15} />
+                <span>PNG</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>,

@@ -415,12 +415,15 @@ async function main() {
       await new Promise((r) => setTimeout(r, 250));
       const mktBeauty1 = await pPage.evaluate(() => {
         const img = document.querySelector('[data-testid="marketing-preview-img"]');
+        const pubBtn = document.querySelector('[data-testid="marketing-publish-promo-btn"]');
+        const pubRect = pubBtn ? pubBtn.getBoundingClientRect() : null;
         return {
           hasPng: Boolean(img && img.src.startsWith('data:image/png;base64,') && img.src.length > 500),
+          publishVisibleAboveFold: Boolean(pubRect && pubRect.top >= 0 && pubRect.bottom <= window.innerHeight + 2),
           noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
         };
       });
-      check(mktBeauty1.hasPng && mktBeauty1.noOverflow, 'Estudio Marketing 9:16 renders real PNG preview with 0px overflow at 390px');
+      check(mktBeauty1.hasPng && mktBeauty1.publishVisibleAboveFold && mktBeauty1.noOverflow, 'Estudio Marketing 9:16 renders PNG preview, sticky Publish CTA visible above fold & 0px overflow at 390px');
       await pPage.click('[data-testid="marketing-ratio-post"]');
       await pPage.click('[data-testid="marketing-tpl-before_after"]');
       await new Promise((r) => setTimeout(r, 300));
@@ -744,7 +747,10 @@ async function main() {
         );
         btn?.click();
       });
-      await new Promise((r) => setTimeout(r, 400));
+      await pPage.waitForFunction(
+        () => Array.from(document.querySelectorAll('button')).some((b) => b.textContent.includes('Hacer otra reserva')),
+        { timeout: 6000 }
+      );
       const bookedBeauty = await pPage.evaluate(() => {
         const again = Array.from(document.querySelectorAll('button')).find((b) =>
           b.textContent.includes('Hacer otra reserva')

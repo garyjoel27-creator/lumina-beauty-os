@@ -54,11 +54,18 @@ const CATEGORY_LABELS = {
   mirada: 'Cejas & Pestañas',
 };
 
-function getNextOpenDates(shop, nowMs, count = 10) {
+function getNextOpenDates(shop, nowMs, count = 10, requestedDurationMinutes = null) {
   const openDays = shop?.schedule?.workDays || [1, 2, 3, 4, 5, 6];
   const localNow = getShopLocalDateTime(shop, new Date(nowMs));
   const [y, m, d] = localNow.isoDate.split('-').map(Number);
   const base = new Date(Date.UTC(y, m - 1, d));
+  const serviceDurations = Array.isArray(shop?.services)
+    ? shop.services.map((s) => Number(s?.durationMinutes)).filter((n) => !isNaN(n) && n >= 15)
+    : [];
+  const reqDur = Number(requestedDurationMinutes);
+  const minDur = !isNaN(reqDur) && reqDur >= 15
+    ? reqDur
+    : Math.max(15, serviceDurations.length > 0 ? Math.min(...serviceDurations) : Number(shop?.schedule?.slotMinutes || 30));
   const list = [];
   const dayNames = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
   const monthNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -68,10 +75,23 @@ function getNextOpenDates(shop, nowMs, count = 10) {
     const dow = dt.getUTCDay();
     const hbd = shop?.schedule?.hoursByDay?.[dow] || shop?.schedule?.hoursByDay?.[String(dow)] || {};
     if (hbd.closed || !openDays.includes(dow)) continue;
+    const dayOpenMins = toMins(hbd.openTime || shop?.schedule?.openTime || '09:30');
+    const dayCloseMins = toMins(hbd.closeTime || shop?.schedule?.closeTime || '19:30');
+    const dayStep = Math.max(15, Number(shop?.schedule?.slotMinutes || 30));
+    if (i === 0) {
+      let hasSlotLeftToday = false;
+      for (let t = dayOpenMins; t + minDur <= dayCloseMins; t += dayStep) {
+        if (t > localNow.totalMinutes) {
+          hasSlotLeftToday = true;
+          break;
+        }
+      }
+      if (!hasSlotLeftToday) continue;
+    }
     const iso = dt.toISOString().split('T')[0];
     list.push({
       iso,
-      label: i === 0 ? 'Hoy' : dayNames[dow],
+      label: i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : dayNames[dow],
       dayNum: dt.getUTCDate(),
       month: monthNames[dt.getUTCMonth()],
     });
@@ -102,12 +122,16 @@ const PublicBookingView = () => {
 
   const services = useMemo(() => shop?.services || [], [shop?.services]);
   const specialists = useMemo(() => getActiveBarbers(shop, 'Especialista Titular'), [shop]);
-  const upcomingDates = useMemo(() => getNextOpenDates(shop, nowMs, 10), [shop, nowMs]);
 
   const [bookingMode, setBookingMode] = useState('appointment'); // appointment | walkin
   const effectiveBookingMode = walkInAllowed ? bookingMode : 'appointment';
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedServiceId, setSelectedServiceId] = useState('');
+  const activeSvcDuration = useMemo(() => {
+    const match = services.find((s) => s.id === selectedServiceId) || services[0];
+    return Number(match?.durationMinutes) || 60;
+  }, [services, selectedServiceId]);
+  const upcomingDates = useMemo(() => getNextOpenDates(shop, nowMs, 10, activeSvcDuration), [shop, nowMs, activeSvcDuration]);
   const [selectedBarberId, setSelectedBarberId] = useState('any');
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedSlot, setSelectedSlot] = useState('');
