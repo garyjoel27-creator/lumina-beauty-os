@@ -682,8 +682,13 @@ async function main() {
       const beautyPubPromo = await pPage.evaluate(() => ({
         overflow: document.documentElement.scrollWidth > window.innerWidth,
         hasBtn: Boolean(document.querySelector('[data-testid="public-promo-book-btn"]')),
+        hasBoardTitle: (document.querySelector('[data-testid="public-marketing-promos"]')?.textContent || '').includes('Tablón de Ofertas y Promociones'),
+        hasLivePill: (document.querySelector('[data-testid="public-marketing-promos"]')?.textContent || '').includes('En directo'),
       }));
-      check(!beautyPubPromo.overflow && beautyPubPromo.hasBtn, 'Public /r/campodonico-nails displays published marketing promo with 0px overflow');
+      check(
+        !beautyPubPromo.overflow && beautyPubPromo.hasBtn && beautyPubPromo.hasBoardTitle && beautyPubPromo.hasLivePill,
+        'Public /r/campodonico-nails displays live Tablón de Ofertas y Promociones with 0px overflow'
+      );
       await pPage.click('[data-testid="public-promo-book-btn"]');
       await pPage.waitForSelector('[data-testid="selected-promo-banner"]');
       check(true, 'Clicking public marketing promo pre-selects promo banner & jumps to Day/Time step');

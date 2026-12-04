@@ -1707,6 +1707,56 @@ await test('34. buildAppointmentWhatsAppConfirmationUrl formats 1-tap WhatsApp c
   assert.equal(decoded.includes('2023'), false);
 });
 
+await test('35. Booksy-style 15m/45m interval slots open exact remainder (10:45 after 45m) cleanly', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  await getShopConfig(slug);
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'update_shop_schedule',
+        payload: { schedule: { workDays: [1, 2, 3, 4, 5, 6], openTime: '09:30', closeTime: '19:30', slotMinutes: 15 } },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+
+  const bookRes = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: 'Sofia Booksy',
+        clientPhone: '611 999 001',
+        date: '2026-12-21',
+        timeSlot: '10:00',
+        durationMinutes: 45,
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(bookRes.status, 201);
+  const bookJson = await bookRes.json();
+  const assignedId = bookJson.appointment?.barberId;
+  assert.ok(assignedId);
+
+  const pubState = await (
+    await bookingHandler(
+      new Request(`http://localhost/api/shops/${slug}/public-state?date=2026-12-21&durationMinutes=30`),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  const slot1030 = pubState.availability.find((s) => s.time === '10:30');
+  const slot1045 = pubState.availability.find((s) => s.time === '10:45');
+  assert.equal(slot1030?.barbers?.find((b) => b.barberId === assignedId)?.available, false);
+  assert.equal(slot1045?.barbers?.find((b) => b.barberId === assignedId)?.available, true);
+});
+
 console.log(`\n---------------------------------------------------------------------`);
 console.log(`Total: ${passed + failed} | Passed: ${passed} | Failed: ${failed}`);
 console.log(`---------------------------------------------------------------------\n`);

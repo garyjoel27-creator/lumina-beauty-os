@@ -480,10 +480,13 @@ const ScheduleAndServicesModalInner = ({ shop, vertical = 'nails', initialTab = 
               <div className="p-4 rounded-2xl bg-white border border-[#E9D9CF] space-y-2.5">
                 <div className="flex items-center gap-2 text-sm font-bold text-[#2A201D]">
                   <Clock size={16} className="text-[#C87A72]" />
-                  <span>Intervalo de citas en la web</span>
+                  <span>Intervalo de huecos libres en la web</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[30, 45, 60].map((mins) => (
+                <p className="text-xs text-[#6E5A54] leading-relaxed">
+                  Estilo <strong className="text-[#2A201D]">Booksy</strong>: usa <strong className="text-[#8E4742]">Cada 15 min</strong> o <strong className="text-[#8E4742]">Cada 30 min</strong> para encajar cada cita según la duración real de su servicio (ej. 45m deja libre justo a los 45m). Usa <strong className="text-[#2A201D]">45 / 60 min</strong> para bloques fijos.
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[15, 30, 45, 60].map((mins) => (
                     <button
                       key={mins}
                       type="button"
