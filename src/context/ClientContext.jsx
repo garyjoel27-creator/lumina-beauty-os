@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useShop } from './ShopContext';
 import { dispatchSalonAction, loadLocalShopState, saveLocalShopState, recordLocalDeletion } from '../lib/syncService';
+import { upsertClientInList } from '../lib/clientDedupe';
 import { buildCustomerPortalUrl, buildWhatsAppUrl } from '../lib/shopUtils';
 
 const ClientContext = createContext();
@@ -343,7 +344,7 @@ export function ClientProvider({ children }) {
   );
 
   const addClient = useCallback(
-    (clientData) => {
+    (clientData, options = {}) => {
       const now = Date.now();
       const newClient = {
         ...clientData,
@@ -358,10 +359,12 @@ export function ClientProvider({ children }) {
         customFields: Array.isArray(clientData.customFields) ? clientData.customFields : [],
         updatedAt: now,
       };
-      const next = [newClient, ...clientsRef.current];
+      const { list: next, client: canonical } = upsertClientInList(clientsRef.current || [], newClient);
       persistClients(next);
-      dispatchSalonAction(activeShopSlug, resolvedPin, 'upsert_client', { client: newClient });
-      return newClient;
+      if (!options?.skipSync) {
+        dispatchSalonAction(activeShopSlug, resolvedPin, 'upsert_client', { client: canonical });
+      }
+      return canonical;
     },
     [persistClients, activeShopSlug, resolvedPin]
   );

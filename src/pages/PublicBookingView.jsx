@@ -27,6 +27,7 @@ import LegalComplianceModal from '../components/LegalComplianceModal';
 import {
   buildCustomerPortalUrl,
   buildWhatsAppUrl,
+  checkPublicClientPhoneStatus,
   clearPublicClientProfile,
   downloadAppointmentIcs,
   downloadSalonVCard,
@@ -34,6 +35,7 @@ import {
   getShopVertical,
   loadSavedPublicClientProfile,
   normalizeBeautyThemeId,
+  normalizePhoneDigits,
   normalizeShopSlug,
   savePublicClientProfile,
   getActiveBarbers,
@@ -112,6 +114,14 @@ const PublicBookingView = () => {
   const [savedProfile, setSavedProfile] = useState(() => loadSavedPublicClientProfile(slug));
   const [clientName, setClientName] = useState(() => savedProfile?.clientName || '');
   const [clientPhone, setClientPhone] = useState(() => savedProfile?.clientPhone || '');
+  const [rememberProfile, setRememberProfile] = useState(true);
+  const [phoneStatus, setPhoneStatus] = useState({
+    checkedPhone: '',
+    recognized: false,
+    hasActiveBono: false,
+    isWalkInOnly: false,
+    checking: false,
+  });
   const [notes, setNotes] = useState('');
   // RGPD 1st-Layer Consent — BOTH UNCHECKED BY DEFAULT
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
@@ -174,9 +184,33 @@ const PublicBookingView = () => {
   useEffect(() => {
     const profile = loadSavedPublicClientProfile(slug);
     setSavedProfile(profile);
-    if (profile?.clientName) setClientName(profile.clientName);
-    if (profile?.clientPhone) setClientPhone(profile.clientPhone);
+    if (profile?.clientName) setClientName((prev) => prev || profile.clientName);
+    if (profile?.clientPhone) setClientPhone((prev) => prev || profile.clientPhone);
   }, [slug]);
+
+  useEffect(() => {
+    const norm = normalizePhoneDigits(clientPhone);
+    if (!norm || !slug) {
+      setPhoneStatus((prev) =>
+        prev.recognized || prev.checkedPhone || prev.checking
+          ? { checkedPhone: '', recognized: false, hasActiveBono: false, isWalkInOnly: false, checking: false }
+          : prev
+      );
+      return;
+    }
+    let cancelled = false;
+    setPhoneStatus((prev) => ({ ...prev, checking: true }));
+    const timer = setTimeout(() => {
+      checkPublicClientPhoneStatus(slug, clientPhone).then((status) => {
+        if (cancelled) return;
+        setPhoneStatus({ ...status, checking: false });
+      });
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [slug, clientPhone]);
 
   useEffect(() => {
     const remoteTheme = remoteShop?.themeId || activeShop?.themeId;
@@ -199,6 +233,13 @@ const PublicBookingView = () => {
     setSavedProfile(null);
     setClientName('');
     setClientPhone('');
+    setPhoneStatus({
+      checkedPhone: '',
+      recognized: false,
+      hasActiveBono: false,
+      isWalkInOnly: false,
+      checking: false,
+    });
   };
 
   const handleCopyPortalLink = async () => {
@@ -346,8 +387,17 @@ const PublicBookingView = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
-    if (!clientName.trim() || !clientPhone.trim()) {
-      setErrorMsg('Por favor indica tu nombre y teléfono WhatsApp.');
+    const cleanPhoneDigits = clientPhone.replace(/\D/g, '');
+    if (!clientPhone.trim() || (!clientName.trim() && !phoneStatus.recognized)) {
+      setErrorMsg(
+        !clientPhone.trim()
+          ? 'Por favor indica tu teléfono WhatsApp.'
+          : 'Por favor indica tu nombre y teléfono WhatsApp.'
+      );
+      return;
+    }
+    if (cleanPhoneDigits.length < 9) {
+      setErrorMsg('Introduce un número de teléfono válido (mínimo 9 dígitos).');
       return;
     }
     if (effectiveBookingMode === 'appointment' && !selectedSlot) {
@@ -359,6 +409,7 @@ const PublicBookingView = () => {
       return;
     }
 
+    const cleanNameInput = clientName.trim();
     setSubmitting(true);
     try {
       const spObj = specialists.find((b) => b.id === selectedBarberId);
@@ -367,7 +418,7 @@ const PublicBookingView = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: effectiveBookingMode,
-          clientName: clientName.trim(),
+          clientName: cleanNameInput,
           clientPhone: clientPhone.trim(),
           serviceId: selectedService?.id,
           serviceName: selectedService?.name,
@@ -391,13 +442,18 @@ const PublicBookingView = () => {
         setErrorMsg(data?.message || 'No pudimos completar la reserva. Prueba otro horario.');
       } else {
         const nextSaved = {
-          clientName: clientName.trim(),
+          clientName: cleanNameInput || savedProfile?.clientName || '',
           clientPhone: clientPhone.trim(),
           lastServiceId: selectedService?.id || '',
           lastServiceName: selectedService?.name || '',
         };
-        savePublicClientProfile(slug, nextSaved);
-        setSavedProfile(nextSaved);
+        if (rememberProfile) {
+          savePublicClientProfile(slug, nextSaved);
+          setSavedProfile(nextSaved);
+        } else {
+          clearPublicClientProfile(slug);
+          setSavedProfile(null);
+        }
         setConfirmation({
           mode: effectiveBookingMode,
           serviceName: selectedService?.name,
@@ -411,13 +467,18 @@ const PublicBookingView = () => {
       }
     } catch {
       const nextSaved = {
-        clientName: clientName.trim(),
+        clientName: cleanNameInput || savedProfile?.clientName || '',
         clientPhone: clientPhone.trim(),
         lastServiceId: selectedService?.id || '',
         lastServiceName: selectedService?.name || '',
       };
-      savePublicClientProfile(slug, nextSaved);
-      setSavedProfile(nextSaved);
+      if (rememberProfile) {
+        savePublicClientProfile(slug, nextSaved);
+        setSavedProfile(nextSaved);
+      } else {
+        clearPublicClientProfile(slug);
+        setSavedProfile(null);
+      }
       // Offline graceful confirmation
       setConfirmation({
         mode: effectiveBookingMode,
@@ -520,7 +581,7 @@ const PublicBookingView = () => {
               <a
                 href={buildWhatsAppUrl(
                   shop.phone,
-                  `Hola ${shop.name} ✨ Acabo de reservar ${confirmation.serviceName} (${confirmation.date} ${confirmation.timeSlot || 'Turno Hoy'}). Mi nombre es ${clientName}.`
+                  `Hola ${shop.name} ✨ Acabo de reservar ${confirmation.serviceName} (${confirmation.date} ${confirmation.timeSlot || 'Turno Hoy'}). Mi contacto es ${clientName || clientPhone}.`
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -690,17 +751,18 @@ const PublicBookingView = () => {
               })}
             </div>
 
-            {savedProfile?.clientName && (
+            {(savedProfile?.clientName || savedProfile?.clientPhone) && (
               <div
                 data-testid="returning-client-banner"
                 className="pearl-card px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-[#F7EAE7]/80 border-[#E5C8C2]"
               >
                 <div className="text-left min-w-0">
                   <p className="text-sm font-bold text-[#2A201D]">
-                    ✨ ¡Hola de nuevo, {savedProfile.clientName.split(' ')[0]}!
+                    ✨ ¡Hola de nuevo
+                    {savedProfile.clientName ? `, ${savedProfile.clientName.split(' ')[0]}` : ''}!
                   </p>
                   <p className="text-xs text-[#6E5A54]">
-                    Tus datos ya están guardados para confirmar en 1 toque.
+                    Tus datos ({savedProfile.clientPhone || savedProfile.clientName}) ya están listos para confirmar en 1 toque.
                   </p>
                 </div>
                 <button
@@ -1031,23 +1093,88 @@ const PublicBookingView = () => {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={clientName}
-                  onChange={(e) => setClientName(e.target.value)}
-                  placeholder="Tu nombre"
-                  className="w-full px-4 py-3 min-h-[48px] rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-base"
-                />
-                <input
-                  type="tel"
-                  required
-                  value={clientPhone}
-                  onChange={(e) => setClientPhone(e.target.value)}
-                  placeholder="Tu móvil WhatsApp"
-                  className="w-full px-4 py-3 min-h-[48px] rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-base"
-                />
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                    Tu móvil WhatsApp * <span className="font-normal text-[#8E4742]">(si ya tienes ficha, te reconocemos automáticamente)</span>
+                  </label>
+                  <input
+                    type="tel"
+                    autoComplete="tel"
+                    required
+                    data-testid="public-phone-input"
+                    value={clientPhone}
+                    onChange={(e) => setClientPhone(e.target.value)}
+                    placeholder="Ej: 611 222 333"
+                    className="w-full px-4 py-3 min-h-[48px] rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-base"
+                  />
+                  {phoneStatus.checking && (
+                    <span className="text-xs text-[#6E5A54] block mt-1.5">
+                      Comprobando si ya tienes ficha en el salón...
+                    </span>
+                  )}
+                  {!phoneStatus.checking && phoneStatus.recognized && (
+                    <div
+                      data-testid="phone-recognized-badge"
+                      className="mt-2 p-3 rounded-xl bg-[#EDF5F0] border border-[#CFE3D6] text-xs text-[#2D5744] font-semibold space-y-1 text-left"
+                    >
+                      <p className="flex items-center gap-1.5">
+                        <CheckCircle2 size={14} className="shrink-0" />
+                        <span>Número reconocido · Tu reserva irá directa a tu ficha habitual (sin duplicados).</span>
+                      </p>
+                      {phoneStatus.hasActiveBono && (
+                        <p className="text-[11px] text-[#8E4742]">
+                          🎟️ Tienes un Bono VIP activo vinculado a este teléfono.
+                        </p>
+                      )}
+                      {effectiveBookingMode === 'appointment' && phoneStatus.isWalkInOnly && (
+                        <p className="text-[11px] text-[#9E3836]">
+                          ⚠️ Este número solo admite turno presencial en este centro.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-[#4A3934] block mb-1">
+                    {phoneStatus.recognized
+                      ? 'Tu nombre (opcional · ya estás matriculada en este salón)'
+                      : 'Tu nombre *'}
+                  </label>
+                  <input
+                    type="text"
+                    autoComplete="name"
+                    required={!phoneStatus.recognized}
+                    data-testid="public-name-input"
+                    value={clientName}
+                    onChange={(e) => setClientName(e.target.value)}
+                    placeholder={
+                      phoneStatus.recognized
+                        ? 'Opcional · ya tenemos tu ficha en el sistema'
+                        : 'Tu nombre completo'
+                    }
+                    className="w-full px-4 py-3 min-h-[48px] rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-base"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2.5 text-xs text-[#4A3934] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-testid="remember-profile-checkbox"
+                    checked={rememberProfile}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setRememberProfile(checked);
+                      if (!checked) {
+                        clearPublicClientProfile(slug);
+                        setSavedProfile(null);
+                      }
+                    }}
+                    className="w-4 h-4 accent-[#C87A72] rounded cursor-pointer shrink-0"
+                  />
+                  <span>Recordar mi número y nombre en este móvil para próximas reservas</span>
+                </label>
               </div>
               <input
                 type="text"

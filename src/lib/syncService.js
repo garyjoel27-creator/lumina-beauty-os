@@ -8,6 +8,7 @@ import {
   SHOP_CAMPODONICO_NAILS_CONFIG,
   SHOP_PELUQUERIA_ESTETICA_CONFIG,
 } from './shopUtils.js';
+import { dedupeClientsByPhone, upsertClientInList } from './clientDedupe.js';
 
 export const SYNC_STATUS = {
   IDLE: 'idle',
@@ -169,7 +170,7 @@ export function mergeSyncedClients(remoteClients, localClients, deletedIds = [],
       byId.set(idStr, local);
     }
   }
-  return Array.from(byId.values());
+  return dedupeClientsByPhone(Array.from(byId.values()));
 }
 
 export function mergeSyncedSales(remoteSales, localSales) {
@@ -563,9 +564,11 @@ export async function dispatchSalonAction(shopSlug, pin, action, payload, option
       const data = await res.json();
       if (action === 'upsert_client' && data?.client?.id) {
         const local = loadLocalShopState(shopSlug, storage);
-        const updatedClients = (local.clients || []).map((c) =>
-          String(c.id) === String(data.client.id) ? { ...c, ...data.client } : c
+        const sentId = payload?.client?.id ? String(payload.client.id) : null;
+        const baseClients = (local.clients || []).filter(
+          (c) => !(sentId && sentId !== String(data.client.id) && String(c.id) === sentId)
         );
+        const { list: updatedClients } = upsertClientInList(baseClients, data.client);
         saveLocalShopState(shopSlug, { clients: updatedClients }, storage);
       }
       return data;

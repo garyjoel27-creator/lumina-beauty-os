@@ -676,6 +676,92 @@ async function main() {
       await pPage.waitForSelector('[data-testid="selected-promo-banner"]');
       check(true, 'Clicking public marketing promo pre-selects promo banner & jumps to Day/Time step');
 
+      // Verify phone recognition + remembered number + zero duplicate cards E2E on /r/campodonico-nails
+      const setupOk = await pPage.evaluate(async () => {
+        localStorage.removeItem('lumina_public_client_profile_campodonico-nails');
+        const r = await fetch('/api/shops/campodonico-nails/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+          body: JSON.stringify({
+            action: 'upsert_client',
+            payload: {
+              client: {
+                id: 'c-beauty-e2e-mat',
+                name: 'Camila E2E Matriculada',
+                phone: '688 999 000',
+                treatment: 'Manicura Rusa',
+              },
+            },
+          }),
+        });
+        return r.ok;
+      });
+      check(setupOk, 'Registered Camila E2E client cleanly on server');
+
+      await pPage.goto(`${fsServer.baseUrl}/r/campodonico-nails`, { waitUntil: 'networkidle0' });
+      await pPage.click('[data-testid="booking-next-step"]');
+      await new Promise((r) => setTimeout(r, 150));
+      await pPage.click('[data-testid="booking-step-3"]');
+      await pPage.waitForSelector('[data-testid="public-phone-input"]');
+      await pPage.type('[data-testid="public-phone-input"]', '688999000');
+      await pPage.waitForSelector('[data-testid="phone-recognized-badge"]', { timeout: 4000 });
+      const beautyPhoneCheck = await pPage.evaluate(() => ({
+        text: document.querySelector('[data-testid="phone-recognized-badge"]')?.textContent || '',
+        rememberChecked: Boolean(document.querySelector('[data-testid="remember-profile-checkbox"]')?.checked),
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+      }));
+      check(
+        beautyPhoneCheck.text.includes('Número reconocido') &&
+          beautyPhoneCheck.rememberChecked &&
+          !beautyPhoneCheck.overflow,
+        'Beauty Step 3 recognizes enrolled client phone, checks remember-me by default, 0px overflow'
+      );
+
+      await pPage.evaluate(() => {
+        const box = document.querySelector('[data-testid="rgpd-booking-section"] input[type="checkbox"]');
+        if (box && !box.checked) box.click();
+      });
+      await pPage.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll('button[type="submit"]')).find((b) =>
+          b.textContent.includes('Confirmar Reserva')
+        );
+        btn?.click();
+      });
+      await new Promise((r) => setTimeout(r, 400));
+      const bookedBeauty = await pPage.evaluate(() => {
+        const again = Array.from(document.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('Hacer otra reserva')
+        );
+        again?.click();
+        return Boolean(again);
+      });
+      check(bookedBeauty, 'Fast-track booking with recognized phone only succeeds in Beauty portal');
+      await new Promise((r) => setTimeout(r, 200));
+      await pPage.waitForSelector('[data-testid="returning-client-banner"]');
+      const beautyRecalled = await pPage.evaluate(() =>
+        (document.querySelector('[data-testid="returning-client-banner"]')?.textContent || '').includes('688999000')
+      );
+      check(beautyRecalled, 'Returning banner recalls saved phone cleanly');
+
+      const beautyDedupeCounts = await pPage.evaluate(async () => {
+        const s = await (await fetch('/api/shops/campodonico-nails/sync', { headers: { 'x-shop-pin': '2023' } })).json();
+        const apt = (s.appointments || []).find((a) => (a.clientPhone || '').endsWith('688999000'));
+        if (apt) {
+          await fetch('/api/shops/campodonico-nails/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+            body: JSON.stringify({ action: 'approve', payload: { appointmentId: apt.id } }),
+          });
+        }
+        const sAfter = await (await fetch('/api/shops/campodonico-nails/sync', { headers: { 'x-shop-pin': '2023' } })).json();
+        const matches = (sAfter.clients || []).filter((c) => (c.phone || '').replace(/\D/g, '').endsWith('688999000'));
+        return { count: matches.length, linkedName: apt?.clientName || '' };
+      });
+      check(
+        beautyDedupeCounts.count === 1 && beautyDedupeCounts.linkedName === 'Camila E2E Matriculada',
+        `Zero duplicate client cards after approve (count=${beautyDedupeCounts.count}, linked=${beautyDedupeCounts.linkedName})`
+      );
+
       // Verify /entrar clean login route on mobile 390x844
       await pPage.goto(`${fsServer.baseUrl}/entrar`, { waitUntil: 'networkidle0' });
       const entrarBeauty = await pPage.evaluate(() => ({

@@ -12,10 +12,13 @@ import {
   resetMemoryStore,
   getShopConfig,
   setShopClients,
+  getShopClients,
   getAuditLog,
   hashClientIp,
   setRateLimitState,
 } from '../netlify/functions/lib/blobsClient.js';
+import { dedupeClientsByPhone, upsertClientInList } from '../src/lib/clientDedupe.js';
+import { checkPublicClientPhoneStatus } from '../src/lib/shopUtils.js';
 import { getClientPortrait } from '../src/lib/imageUtils.js';
 import {
   MARKETING_TEMPLATES,
@@ -1529,6 +1532,158 @@ await test('31. Marketing Promos with photo offload to signed Blobs, expose in /
   );
   const imgGone = await syncHandler(new Request(`http://localhost${savedPromo.imageUrl}`), {});
   assert.equal(imgGone.status, 404);
+});
+
+await test('32. Deduplicates clients by normalized 9-digit phone across upsert_client, merge, and approves', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  await getShopConfig(slug);
+  await setShopClients(slug, [
+    {
+      id: 'c-beauty-orig',
+      name: 'Lucía Matriculada',
+      phone: '+34 622 333 444',
+      treatment: 'Manicura Rusa',
+      bonos: [{ id: 'b-nails', title: 'Bono 4 Rellenos', total: 4, used: 1 }],
+      treatments: [{ id: 'tb-1', name: 'Manicura Rusa', timestamp: 1700000000000, formula: 'Milky White' }],
+    },
+  ]);
+
+  const upsertRes = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'upsert_client',
+        payload: {
+          client: {
+            id: 'c-temp-dup',
+            name: 'Lucía',
+            phone: '622-333-444',
+            treatments: [{ id: 'tb-2', name: 'Pedicura Spa', timestamp: 1700001000000, formula: 'Coral' }],
+          },
+        },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(upsertRes.status, 200);
+  const upsertData = await upsertRes.json();
+  assert.equal(upsertData.merged, true);
+  assert.equal(upsertData.client.id, 'c-beauty-orig');
+  assert.equal(upsertData.client.bonos.length, 1);
+  assert.equal(upsertData.client.treatments.length, 2);
+  assert.equal((await getShopClients(slug)).length, 1);
+
+  const collapsed = dedupeClientsByPhone([
+    { id: 'c-beauty-orig', name: 'Lucía Matriculada', phone: '622 333 444', treatments: [{ id: 't1', timestamp: 1 }] },
+    { id: 'c-qr-dup', name: 'Lucía', phone: '+34622333444', treatments: [{ id: 't2', timestamp: 2 }] },
+  ]);
+  assert.equal(collapsed.length, 1);
+  assert.equal(collapsed[0].id, 'c-beauty-orig');
+
+  const mergedSync = mergeSyncedClients(collapsed, [
+    { id: 'c-local-dup', name: 'Lucía', phone: '622333444', updatedAt: Date.now() },
+  ]);
+  assert.equal(mergedSync.length, 1);
+
+  const { list: afterUpsert } = upsertClientInList(collapsed, { id: 'c-extra', name: 'Lucía', phone: '622 333 444' });
+  assert.equal(afterUpsert.length, 1);
+
+  const bookRes = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: 'Lucía Matriculada',
+        clientPhone: '622333444',
+        date: '2026-12-21',
+        timeSlot: '10:00',
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(bookRes.status, 201);
+  const bookData = await bookRes.json();
+
+  const approveRes = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'approve', payload: { appointmentId: bookData.bookingId } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(approveRes.status, 200);
+  const approveData = await approveRes.json();
+  assert.equal(approveData.matchedClient.id, 'c-beauty-orig');
+  assert.equal((await getShopClients(slug)).length, 1);
+});
+
+await test('33. RGPD-safe /client-status recognizes phone with zero PII and links phone-only returning booking', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  await getShopConfig(slug);
+  await setShopClients(slug, [
+    {
+      id: 'c-vip-beauty',
+      name: 'Valeria Secreta',
+      phone: '655 777 888',
+      bonos: [{ id: 'b-2', title: 'Bono Spa', total: 5, used: 2 }],
+    },
+  ]);
+
+  const checkKnown = await checkPublicClientPhoneStatus(
+    slug,
+    '+34 655 777 888',
+    (url, init) => bookingHandler(new Request(`http://localhost${url}`, init), { params: { shopSlug: slug } })
+  );
+  assert.equal(checkKnown.recognized, true);
+  assert.equal(checkKnown.hasActiveBono, true);
+
+  const rawText = await (
+    await bookingHandler(
+      new Request(`http://localhost/api/shops/${slug}/client-status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '655777888' }),
+      }),
+      { params: { shopSlug: slug } }
+    )
+  ).text();
+  assert.equal(rawText.includes('Valeria'), false);
+  assert.equal(rawText.includes('c-vip-beauty'), false);
+
+  const fastBook = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: '',
+        clientPhone: '655 777 888',
+        date: '2026-12-21',
+        timeSlot: '11:00',
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(fastBook.status, 201);
+  const fastText = await fastBook.text();
+  assert.equal(fastText.includes('Valeria Secreta'), false);
+  assert.equal(fastText.includes('c-vip-beauty'), false);
+
+  const syncData = await (
+    await syncHandler(
+      new Request(`http://localhost/api/shops/${slug}/sync`, { headers: { 'x-shop-pin': '2023' } }),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(syncData.appointments[0].clientName, 'Valeria Secreta');
+  assert.equal(syncData.appointments[0].matchedClientId, 'c-vip-beauty');
 });
 
 console.log(`\n---------------------------------------------------------------------`);
