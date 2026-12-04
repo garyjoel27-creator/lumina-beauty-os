@@ -750,10 +750,24 @@ async function main() {
       check(bookedBeauty, 'Fast-track booking with recognized phone only succeeds in Beauty portal');
       await new Promise((r) => setTimeout(r, 200));
       await pPage.waitForSelector('[data-testid="returning-client-banner"]');
-      const beautyRecalled = await pPage.evaluate(() =>
-        (document.querySelector('[data-testid="returning-client-banner"]')?.textContent || '').includes('688999000')
+      const beautyRecalled = await pPage.evaluate(() => ({
+        hasPhone: (document.querySelector('[data-testid="returning-client-banner"]')?.textContent || '').includes('688999000'),
+        hasRepeatBtn: Boolean(document.querySelector('[data-testid="repeat-last-service-btn"]')),
+      }));
+      check(
+        beautyRecalled.hasPhone && beautyRecalled.hasRepeatBtn,
+        'Returning banner recalls saved phone & renders 1-tap Repeat Last Service CTA'
       );
-      check(beautyRecalled, 'Returning banner recalls saved phone cleanly');
+      await pPage.click('[data-testid="repeat-last-service-btn"]');
+      const beautyStep2 = await pPage.evaluate(() => ({
+        step1Done: (document.querySelector('[data-testid="booking-step-1"]')?.textContent || '').includes('✓'),
+        step2Active: (document.querySelector('[data-testid="booking-step-2"]')?.className || '').includes('from-[#C87A72]'),
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+      }));
+      check(
+        beautyStep2.step1Done && beautyStep2.step2Active && !beautyStep2.overflow,
+        `Clicking Repeat Last Service jumps straight to Step 2 with 0px overflow (${JSON.stringify(beautyStep2)})`
+      );
 
       const beautyDedupeCounts = await pPage.evaluate(async () => {
         const s = await (await fetch('/api/shops/campodonico-nails/sync', { headers: { 'x-shop-pin': '2023' } })).json();

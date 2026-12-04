@@ -596,92 +596,95 @@ const PublicBookingView = () => {
             >
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#B86566] flex items-center gap-1.5">
                 <Bookmark size={13} />
-                <span>Guarda tu cita y tu enlace para repetir sin QR</span>
+                <span>Guarda tu acceso para volver en 1 toque</span>
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  data-testid="download-vcard-btn"
-                  onClick={() =>
-                    downloadSalonVCard(
-                      {
-                        name: shop?.name || 'Lumina Beauty',
-                        phone: shop?.phone || '',
-                        address: shop?.address || '',
-                        bookingUrl: portalUrl,
-                        instagram: shop?.instagramSalon || '',
-                      },
-                      `contacto-${slug}.vcf`
-                    )
-                  }
-                  className="sm:col-span-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#C87A72] to-[#B86566] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm transition-all"
-                >
-                  <UserPlus size={17} />
-                  <span>Guardar {shop?.name?.split('·')[0]?.trim() || 'Salón'} en mis Contactos</span>
-                </button>
+              <a
+                data-testid="save-link-wa-btn"
+                href={buildWhatsAppUrl(
+                  '',
+                  `✨ Mi enlace directo para repetir cita en ${shop?.name || 'el salón'} en 5 segundos:\n${portalUrl}`
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#C87A72] to-[#B86566] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all"
+              >
+                <MessageCircle size={17} />
+                <span>Guardarme enlace en mi WhatsApp</span>
+              </a>
 
-                {confirmation.mode === 'appointment' && (
+              <details className="pt-1">
+                <summary className="text-xs font-bold text-[#6E5A54] hover:text-[#2A201D] cursor-pointer select-none py-1">
+                  + Más formas de guardar (Contactos, Calendario, Copiar)
+                </summary>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
                   <button
                     type="button"
-                    data-testid="download-ics-btn"
+                    data-testid="download-vcard-btn"
                     onClick={() =>
-                      downloadAppointmentIcs(
+                      downloadSalonVCard(
                         {
-                          title: `${confirmation.serviceName} · ${shop?.name || 'Salón'}`,
-                          description: `Especialista: ${confirmation.specialist}`,
-                          location: shop?.address || '',
-                          date: confirmation.date,
-                          timeSlot: confirmation.timeSlot,
-                          durationMinutes: confirmation.durationMinutes || 60,
+                          name: shop?.name || 'Lumina Beauty',
+                          phone: shop?.phone || '',
+                          address: shop?.address || '',
                           bookingUrl: portalUrl,
+                          instagram: shop?.instagramSalon || '',
                         },
-                        `cita-${slug}-${confirmation.date}.ics`
+                        `contacto-${slug}.vcf`
                       )
                     }
-                    className="py-2.5 px-3 rounded-xl bg-white hover:bg-[#F7EAE7] border border-[#E9D9CF] text-xs font-bold text-[#2A201D] flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                    className="sm:col-span-2 py-2.5 px-3 rounded-xl bg-white hover:bg-[#F7EAE7] border border-[#E9D9CF] text-xs font-bold text-[#2A201D] flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <CalendarPlus size={15} className="text-[#C87A72]" />
-                    <span>Guardar en Calendario</span>
+                    <UserPlus size={15} className="text-[#C87A72]" />
+                    <span>Guardar {shop?.name?.split('·')[0]?.trim() || 'Salón'} en Contactos</span>
                   </button>
-                )}
 
-                <a
-                  data-testid="save-link-wa-btn"
-                  href={buildWhatsAppUrl(
-                    '',
-                    `✨ Mi enlace directo para reservar cita en ${shop?.name || 'el salón'} sin QR:\n${portalUrl}`
+                  {confirmation.mode === 'appointment' && (
+                    <button
+                      type="button"
+                      data-testid="download-ics-btn"
+                      onClick={() =>
+                        downloadAppointmentIcs(
+                          {
+                            title: `${confirmation.serviceName} · ${shop?.name || 'Salón'}`,
+                            description: `Especialista: ${confirmation.specialist}`,
+                            location: shop?.address || '',
+                            date: confirmation.date,
+                            timeSlot: confirmation.timeSlot,
+                            durationMinutes: confirmation.durationMinutes || 60,
+                            bookingUrl: portalUrl,
+                          },
+                          `cita-${slug}-${confirmation.date}.ics`
+                        )
+                      }
+                      className="py-2.5 px-3 rounded-xl bg-white hover:bg-[#F7EAE7] border border-[#E9D9CF] text-xs font-bold text-[#2A201D] flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                    >
+                      <CalendarPlus size={15} className="text-[#C87A72]" />
+                      <span>Guardar en Calendario</span>
+                    </button>
                   )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-2.5 px-3 rounded-xl bg-white hover:bg-[#EDF5F0] border border-[#D4E4DA] text-xs font-bold text-[#2A201D] flex items-center justify-center gap-1.5 transition-all"
-                >
-                  <MessageCircle size={15} className="text-[#5C8A74]" />
-                  <span>Guardarme en WhatsApp</span>
-                </a>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={handleCopyPortalLink}
-                  className="flex-1 py-2.5 px-3 rounded-xl bg-white border border-[#E9D9CF] text-xs font-bold text-[#4A3934] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  {copiedPortalLink ? <Check size={14} className="text-[#5C8A74]" /> : <Copy size={14} />}
-                  <span>{copiedPortalLink ? '¡Enlace copiado!' : 'Copiar enlace de reservas'}</span>
-                </button>
-
-                {installPromptEvent && (
                   <button
                     type="button"
-                    onClick={handleTriggerInstall}
-                    className="flex-1 py-2.5 px-3 rounded-xl bg-[#2A201D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={handleCopyPortalLink}
+                    className="py-2.5 px-3 rounded-xl bg-white border border-[#E9D9CF] text-xs font-bold text-[#4A3934] flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <Smartphone size={14} />
-                    <span>Instalar en mi móvil</span>
+                    {copiedPortalLink ? <Check size={14} className="text-[#5C8A74]" /> : <Copy size={14} />}
+                    <span>{copiedPortalLink ? '¡Enlace copiado!' : 'Copiar enlace'}</span>
                   </button>
-                )}
-              </div>
+
+                  {installPromptEvent && (
+                    <button
+                      type="button"
+                      onClick={handleTriggerInstall}
+                      className="sm:col-span-2 py-2.5 px-3 rounded-xl bg-[#2A201D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Smartphone size={14} />
+                      <span>Instalar en mi móvil</span>
+                    </button>
+                  )}
+                </div>
+              </details>
 
               <p className="text-xs text-[#6E5A54] leading-relaxed">
                 {isInAppBrowser ? (
@@ -752,25 +755,54 @@ const PublicBookingView = () => {
             {(savedProfile?.clientName || savedProfile?.clientPhone) && (
               <div
                 data-testid="returning-client-banner"
-                className="pearl-card px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-[#F7EAE7]/80 border-[#E5C8C2]"
+                className="pearl-card p-4 space-y-2.5 bg-[#F7EAE7]/85 border-[#E5C8C2]"
               >
-                <div className="text-left min-w-0">
-                  <p className="text-sm font-bold text-[#2A201D]">
-                    ✨ ¡Hola de nuevo
-                    {savedProfile.clientName ? `, ${savedProfile.clientName.split(' ')[0]}` : ''}!
-                  </p>
-                  <p className="text-xs text-[#6E5A54]">
-                    Tus datos ({savedProfile.clientPhone || savedProfile.clientName}) ya están listos para confirmar en 1 toque.
-                  </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-left min-w-0">
+                    <p className="text-sm font-bold text-[#2A201D]">
+                      ✨ ¡Hola de nuevo
+                      {savedProfile.clientName ? `, ${savedProfile.clientName.split(' ')[0]}` : ''}!
+                    </p>
+                    <p className="text-xs text-[#6E5A54]">
+                      Tus datos ({savedProfile.clientPhone || savedProfile.clientName}) ya están listos.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleResetSavedProfile}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-[#E9D9CF] text-xs font-bold text-[#4A3934] hover:text-[#2A201D] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <RotateCcw size={12} />
+                    <span>Cambiar datos</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleResetSavedProfile}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-[#E9D9CF] text-xs font-bold text-[#4A3934] hover:text-[#2A201D] inline-flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <RotateCcw size={12} />
-                  <span>Cambiar datos</span>
-                </button>
+                {(() => {
+                  const lastSvc =
+                    savedProfile?.lastServiceId || savedProfile?.lastServiceName
+                      ? services.find(
+                          (s) =>
+                            (savedProfile.lastServiceId && s.id === savedProfile.lastServiceId) ||
+                            (savedProfile.lastServiceName && s.name === savedProfile.lastServiceName)
+                        ) || null
+                      : null;
+                  const repeatSvc = lastSvc || (savedProfile?.clientPhone ? selectedService : null);
+                  if (!repeatSvc) return null;
+                  return (
+                    <button
+                      type="button"
+                      data-testid="repeat-last-service-btn"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setSelectedServiceId(repeatSvc.id);
+                        setBookingMode('appointment');
+                        setCurrentStep(2);
+                      }}
+                      className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#C87A72] to-[#B86566] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition-all"
+                    >
+                      <span>⚡ Repetir &quot;{repeatSvc.name}&quot; → Elegir día y hora</span>
+                    </button>
+                  );
+                })()}
               </div>
             )}
 
