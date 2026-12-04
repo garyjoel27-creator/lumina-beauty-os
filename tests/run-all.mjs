@@ -18,7 +18,7 @@ import {
   setRateLimitState,
 } from '../netlify/functions/lib/blobsClient.js';
 import { dedupeClientsByPhone, upsertClientInList } from '../src/lib/clientDedupe.js';
-import { checkPublicClientPhoneStatus } from '../src/lib/shopUtils.js';
+import { checkPublicClientPhoneStatus, buildAppointmentWhatsAppConfirmationUrl } from '../src/lib/shopUtils.js';
 import { getClientPortrait } from '../src/lib/imageUtils.js';
 import {
   MARKETING_TEMPLATES,
@@ -1684,6 +1684,27 @@ await test('33. RGPD-safe /client-status recognizes phone with zero PII and link
   ).json();
   assert.equal(syncData.appointments[0].clientName, 'Valeria Secreta');
   assert.equal(syncData.appointments[0].matchedClientId, 'c-vip-beauty');
+});
+
+await test('34. buildAppointmentWhatsAppConfirmationUrl formats 1-tap WhatsApp confirmation link cleanly', () => {
+  const url = buildAppointmentWhatsAppConfirmationUrl({
+    shop: { slug: 'campodonico-nails', name: "CM Salón D’ Campodónico", address: 'Arrecife, Lanzarote' },
+    shopSlug: 'campodonico-nails',
+    clientName: 'Lucía Gómez',
+    phone: '622 333 444',
+    serviceName: 'Manicura Rusa SPA',
+    date: '2026-12-21',
+    timeSlot: '16:00',
+    barberName: 'Lucía Nail Artist',
+    origin: 'https://lumina-beauty-gary.netlify.app',
+  });
+  assert.equal(url.startsWith('https://wa.me/34622333444?text='), true);
+  const decoded = decodeURIComponent(url.split('?text=')[1]);
+  assert.equal(decoded.includes('CONFIRMADA'), true);
+  assert.equal(decoded.includes('16:00'), true);
+  assert.equal(decoded.includes('Manicura Rusa SPA'), true);
+  assert.equal(decoded.includes('https://lumina-beauty-gary.netlify.app/r/campodonico-nails'), true);
+  assert.equal(decoded.includes('2023'), false);
 });
 
 console.log(`\n---------------------------------------------------------------------`);

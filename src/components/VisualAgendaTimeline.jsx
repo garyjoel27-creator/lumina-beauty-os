@@ -10,9 +10,10 @@ import {
   Ban,
   X,
   ArrowUpDown,
+  MessageCircle,
 } from 'lucide-react';
 import { soundFx } from '../lib/soundFx';
-import { matchClientsByQuery } from '../lib/shopUtils';
+import { buildAppointmentWhatsAppConfirmationUrl, matchClientsByQuery } from '../lib/shopUtils';
 
 const PIXELS_PER_HOUR = 76;
 const STEP_MIN = 15;
@@ -84,6 +85,8 @@ const VisualAgendaTimeline = ({
   clients = [],
   specialists = [],
   schedule = {},
+  shop = null,
+  shopSlug = '',
   selectedDate,
   onChangeDate,
   onAddAppointment,
@@ -416,8 +419,39 @@ const VisualAgendaTimeline = ({
                     )}
                   </div>
 
-                  {/* Asa Táctil 44x44px para mover con 1 dedo sin bloquear scroll */}
+                  {/* Asa Táctil 44x44px + WhatsApp 1-Toque */}
                   <div className="flex items-center gap-1 shrink-0">
+                    {!isBlock && (
+                      <a
+                        href={buildAppointmentWhatsAppConfirmationUrl({
+                          shop,
+                          shopSlug: shopSlug || shop?.slug || '',
+                          clientName: apt.clientName || 'Clienta',
+                          phone:
+                            apt.clientPhone ||
+                            apt.phone ||
+                            clients.find((c) => String(c.id) === String(apt.matchedClientId))?.phone ||
+                            '',
+                          serviceName: apt.serviceName || 'Tratamiento Beauty',
+                          date: apt.date || selectedDate || '',
+                          timeSlot: apt.timeSlot || apt.time || '',
+                          barberName: apt.barberName || '',
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="timeline-wa-btn"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          soundFx.playClick();
+                        }}
+                        className="w-9 h-11 rounded-xl bg-[#EDF5F0] hover:bg-[#5C8A74] border border-[#CFE3D6] text-[#2D5744] hover:text-white flex items-center justify-center shrink-0 transition-colors"
+                        title="Enviar confirmación por WhatsApp"
+                        aria-label="Confirmar cita por WhatsApp"
+                      >
+                        <MessageCircle size={15} />
+                      </a>
+                    )}
                     <button
                       type="button"
                       onPointerDown={(e) => handlePointerStart(e, apt, 'move')}
@@ -652,7 +686,35 @@ const VisualAgendaTimeline = ({
                 </div>
               )}
 
-              <div className="flex items-center gap-2 pt-2">
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                {editingApt && !form.isBlock && (
+                  <a
+                    href={buildAppointmentWhatsAppConfirmationUrl({
+                      shop,
+                      shopSlug: shopSlug || shop?.slug || '',
+                      clientName: form.clientName || editingApt.clientName || 'Clienta',
+                      phone: form.clientPhone || editingApt.clientPhone || editingApt.phone || '',
+                      serviceName:
+                        services.find((s) => s.id === form.serviceId)?.name ||
+                        editingApt.serviceName ||
+                        'Tratamiento Beauty',
+                      date: editingApt.date || selectedDate || '',
+                      timeSlot: form.timeSlot || editingApt.timeSlot || '',
+                      barberName:
+                        specialists.find((sp) => sp.id === form.barberId)?.name ||
+                        editingApt.barberName ||
+                        '',
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="modal-whatsapp-confirm-btn"
+                    onClick={() => soundFx.playClick()}
+                    className="px-3.5 py-3 rounded-xl bg-[#EDF5F0] hover:bg-[#5C8A74] text-[#2D5744] hover:text-white border border-[#CFE3D6] text-xs font-bold flex items-center gap-1.5 transition-colors"
+                  >
+                    <MessageCircle size={14} />
+                    <span>Confirmar WhatsApp</span>
+                  </a>
+                )}
                 {editingApt && (
                   <button
                     type="button"

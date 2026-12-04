@@ -26,6 +26,7 @@ import VisualAgendaTimeline from '../components/VisualAgendaTimeline';
 import ScheduleAndServicesModal from '../components/ScheduleAndServicesModal';
 import {
   RETAIL_COSMETICS,
+  buildAppointmentWhatsAppConfirmationUrl,
   buildCustomerPortalUrl,
   buildWhatsAppUrl,
   getShopLocalDateTime,
@@ -80,6 +81,7 @@ const Dashboard = () => {
   const [backupsLoading, setBackupsLoading] = useState(false);
   const [confirmRestoreDate, setConfirmRestoreDate] = useState('');
   const [backupNotice, setBackupNotice] = useState('');
+  const [waConfirmPrompt, setWaConfirmPrompt] = useState(null);
 
   useEffect(() => {
     setIsCashierUnlocked(false);
@@ -90,6 +92,7 @@ const Dashboard = () => {
     setCloudBackups([]);
     setConfirmRestoreDate('');
     setBackupNotice('');
+    setWaConfirmPrompt(null);
   }, [activeShopSlug]);
 
   useEffect(() => {
@@ -305,12 +308,40 @@ const Dashboard = () => {
       a.id === apt.id ? { ...a, status: 'confirmed', holdExpiresAt: null } : a
     );
     persistAppointments(next);
+    let serverWaUrl = '';
+    let matchedServerClient = null;
     if (!apt.isDemo) {
       const res = await dispatchSalonAction(activeShopSlug, resolvedPin, 'approve', { appointmentId: apt.id });
+      serverWaUrl = res?.whatsappUrl || '';
+      matchedServerClient = res?.matchedClient || null;
       if (res?.success && typeof forceSyncNow === 'function') {
         forceSyncNow();
       }
     }
+    const localMatched =
+      (apt.matchedClientId && clients.find((c) => String(c.id) === String(apt.matchedClientId))) ||
+      clients.find((c) => String(c.name || '').toLowerCase().trim() === String(apt.clientName || '').toLowerCase().trim());
+    const effectivePhone = apt.clientPhone || apt.phone || matchedServerClient?.phone || localMatched?.phone || '';
+    const effectiveName = apt.clientName || matchedServerClient?.name || localMatched?.name || 'Clienta';
+    setWaConfirmPrompt({
+      clientName: effectiveName,
+      phone: effectivePhone,
+      date: apt.date || '',
+      timeSlot: apt.timeSlot || apt.time || '',
+      serviceName: apt.serviceName || 'Tratamiento Beauty',
+      whatsappUrl:
+        serverWaUrl ||
+        buildAppointmentWhatsAppConfirmationUrl({
+          shop: activeShop,
+          shopSlug: activeShopSlug,
+          clientName: effectiveName,
+          phone: effectivePhone,
+          serviceName: apt.serviceName || 'Tratamiento Beauty',
+          date: apt.date || '',
+          timeSlot: apt.timeSlot || apt.time || '',
+          barberName: apt.barberName || '',
+        }),
+    });
   };
 
   const handleRejectAppointment = (apt) => {
@@ -334,6 +365,29 @@ const Dashboard = () => {
     };
     persistAppointments([...appointments, created]);
     dispatchSalonAction(activeShopSlug, resolvedPin, 'add_appointment', created);
+    if (!created.isBlock) {
+      const matched =
+        (created.matchedClientId && clients.find((c) => String(c.id) === String(created.matchedClientId))) ||
+        clients.find((c) => String(c.name || '').toLowerCase().trim() === String(created.clientName || '').toLowerCase().trim());
+      const effectivePhone = created.clientPhone || created.phone || matched?.phone || '';
+      setWaConfirmPrompt({
+        clientName: created.clientName || 'Clienta',
+        phone: effectivePhone,
+        date: created.date || '',
+        timeSlot: created.timeSlot || created.time || '',
+        serviceName: created.serviceName || 'Tratamiento Beauty',
+        whatsappUrl: buildAppointmentWhatsAppConfirmationUrl({
+          shop: activeShop,
+          shopSlug: activeShopSlug,
+          clientName: created.clientName || 'Clienta',
+          phone: effectivePhone,
+          serviceName: created.serviceName || 'Tratamiento Beauty',
+          date: created.date || '',
+          timeSlot: created.timeSlot || created.time || '',
+          barberName: created.barberName || '',
+        }),
+      });
+    }
   };
 
   const handleRescheduleAppointment = (aptId, patch) => {
@@ -701,6 +755,44 @@ const Dashboard = () => {
         onUpdateOwnerPin={handleUpdateOwnerPin}
       />
 
+      {waConfirmPrompt && (
+        <div
+          data-testid="whatsapp-confirm-banner"
+          className="pearl-card p-4 border-[#BDD8C9] bg-[#EDF5F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#2D5744] flex items-center gap-1.5">
+              <MessageCircle size={14} />
+              <span>Confirmación por WhatsApp lista</span>
+            </p>
+            <p className="text-sm font-bold text-[#2A201D] truncate mt-0.5">
+              {waConfirmPrompt.clientName} · {waConfirmPrompt.date || 'Hoy'} {waConfirmPrompt.timeSlot}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={waConfirmPrompt.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="send-whatsapp-confirm-link"
+              onClick={() => soundFx.playClick()}
+              className="px-4 py-2.5 min-h-[42px] rounded-xl bg-[#2D5744] hover:bg-[#224334] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+            >
+              <MessageCircle size={14} />
+              <span>Enviar Confirmación WhatsApp</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setWaConfirmPrompt(null)}
+              aria-label="Cerrar aviso WhatsApp"
+              className="p-2 min-h-[42px] min-w-[42px] rounded-xl bg-white border border-[#CFE3D6] text-[#4A3934] flex items-center justify-center cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Bandeja 1-Toque de Reservas QR Pendientes */}
       {pendingQr.length > 0 && (
         <div className="pearl-card p-4 sm:p-5 border-[#DFC79C] bg-[#FFFDF8]/92">
@@ -712,11 +804,16 @@ const Dashboard = () => {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {pendingQr.map((apt) => {
-              const portalUrl = buildCustomerPortalUrl('', activeShopSlug);
-              const confirmWa = buildWhatsAppUrl(
-                apt.clientPhone,
-                `¡Hola ${apt.clientName}! ✨ Tu cita en ${activeShop?.name} para ${apt.serviceName} el ${apt.date} a las ${apt.timeSlot} está CONFIRMADA. ¡Te esperamos!\n\nGuarda este enlace para tus próximas reservas 👉 ${portalUrl}`
-              );
+              const confirmWa = buildAppointmentWhatsAppConfirmationUrl({
+                shop: activeShop,
+                shopSlug: activeShopSlug,
+                clientName: apt.clientName,
+                phone: apt.clientPhone || apt.phone || '',
+                serviceName: apt.serviceName || 'Tratamiento Beauty',
+                date: apt.date || '',
+                timeSlot: apt.timeSlot || apt.time || '',
+                barberName: apt.barberName || '',
+              });
               return (
                 <div
                   key={apt.id}
@@ -775,6 +872,8 @@ const Dashboard = () => {
           clients={clients}
           specialists={specialists}
           schedule={activeShop?.schedule}
+          shop={activeShop}
+          shopSlug={activeShopSlug}
           selectedDate={selectedDate}
           onChangeDate={setSelectedDate}
           onAddAppointment={handleAddAppointment}

@@ -703,6 +703,28 @@ export function normalizePhoneDigits(phone) {
   return digits.length >= 9 ? digits.slice(-9) : '';
 }
 
+export function buildAppointmentWhatsAppConfirmationUrl({
+  shop = null,
+  shopSlug = '',
+  clientName = 'Clienta',
+  phone = '',
+  serviceName = 'Tratamiento Beauty',
+  date = '',
+  timeSlot = '',
+  barberName = '',
+  origin = '',
+} = {}) {
+  const firstName = String(clientName || 'guapa').trim().split(' ')[0] || 'guapa';
+  const shopName = shop?.name || 'Lumina Beauty';
+  const targetSlug = shopSlug || shop?.slug || DEFAULT_SHOP_SLUG;
+  const portalUrl = buildCustomerPortalUrl(origin, targetSlug);
+  const whenParts = [date, timeSlot ? `a las ${timeSlot}` : ''].filter(Boolean).join(' ');
+  const specialistLine = barberName && barberName !== 'Cualquiera' ? `\n👩‍🎨 Especialista: ${barberName}` : '';
+  const addressLine = shop?.address ? `\n📍 ${shop.address}` : '';
+  const msg = `¡Hola ${firstName}! ✨ Tu cita en *${shopName}* queda CONFIRMADA:\n📅 ${whenParts || 'Próxima cita'}\n💅 Tratamiento: ${serviceName}${specialistLine}${addressLine}\n\n¡Te esperamos! Para próximas reservas en 1 toque 👉 ${portalUrl}`;
+  return buildWhatsAppUrl(phone, msg);
+}
+
 export async function checkPublicClientPhoneStatus(slug, phone, customFetch = null) {
   const norm = normalizePhoneDigits(phone);
   if (!slug || !norm) {

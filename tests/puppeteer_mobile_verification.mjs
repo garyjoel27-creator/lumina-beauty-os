@@ -604,7 +604,19 @@ async function main() {
         );
         confirmBtn?.click();
       });
-      await new Promise((r) => setTimeout(r, 450));
+      await pPage.waitForSelector('[data-testid="whatsapp-confirm-banner"]', { timeout: 4000 });
+      const beautyWaCheck = await pPage.evaluate(() => ({
+        bannerHref: document.querySelector('[data-testid="send-whatsapp-confirm-link"]')?.getAttribute('href') || '',
+        timelineHref: document.querySelector('[data-testid="timeline-wa-btn"]')?.getAttribute('href') || '',
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+      }));
+      check(
+        beautyWaCheck.bannerHref.includes('https://wa.me/34612887766') &&
+          beautyWaCheck.timelineHref.includes('https://wa.me/') &&
+          !beautyWaCheck.overflow,
+        'Beauty Dashboard banner & timeline render 1-tap WhatsApp confirmation links with 0px overflow'
+      );
+      await new Promise((r) => setTimeout(r, 350));
       await pPage.reload({ waitUntil: 'networkidle0' });
       await new Promise((r) => setTimeout(r, 350));
       check(

@@ -577,19 +577,17 @@ const PublicBookingView = () => {
               <p><strong>Especialista:</strong> {confirmation.specialist}</p>
             </div>
 
-            {shop?.phone && (
-              <a
-                href={buildWhatsAppUrl(
-                  shop.phone,
-                  `Hola ${shop.name} ✨ Acabo de reservar ${confirmation.serviceName} (${confirmation.date} ${confirmation.timeSlot || 'Turno Hoy'}). Mi contacto es ${clientName || clientPhone}.`
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-editorial w-full py-3"
-              >
-                <MessageCircle size={16} /> Confirmar por WhatsApp
-              </a>
-            )}
+            <a
+              href={buildWhatsAppUrl(
+                shop?.phone || '',
+                `Hola ${shop?.name || 'el salón'} ✨ Acabo de reservar ${confirmation.serviceName} (${confirmation.date} ${confirmation.timeSlot || 'Turno Hoy'}). Mi contacto es ${clientName || clientPhone}.`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-editorial w-full py-3"
+            >
+              <MessageCircle size={16} /> Confirmar por WhatsApp
+            </a>
 
             {/* Kit "No Pierdas Tu Acceso" para futuras reservas */}
             <div
