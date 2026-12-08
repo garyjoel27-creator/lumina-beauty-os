@@ -13,7 +13,11 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { soundFx } from '../lib/soundFx';
-import { buildAppointmentWhatsAppConfirmationUrl, matchClientsByQuery } from '../lib/shopUtils';
+import {
+  buildAppointmentWhatsAppConfirmationUrl,
+  extractBookingPromoInfo,
+  matchClientsByQuery,
+} from '../lib/shopUtils';
 
 const PIXELS_PER_HOUR = 76;
 const STEP_MIN = 15;
@@ -120,7 +124,13 @@ const VisualAgendaTimeline = ({
 
   const dayAppointments = useMemo(() => {
     return appointments
-      .filter((a) => a.date === selectedDate && a.status !== 'rejected' && a.status !== 'expired')
+      .filter(
+        (a) =>
+          a.date === selectedDate &&
+          a.status !== 'rejected' &&
+          a.status !== 'expired' &&
+          a.status !== 'cancelled'
+      )
       .sort((a, b) => timeToMinutes(a.timeSlot || a.time) - timeToMinutes(b.timeSlot || b.time));
   }, [appointments, selectedDate]);
 
@@ -417,6 +427,14 @@ const VisualAgendaTimeline = ({
                         {apt.serviceName} {apt.barberName ? `· ${apt.barberName.split(' ')[0]}` : ''}
                       </p>
                     )}
+                    {!isCompact && !isBlock && extractBookingPromoInfo(apt).hasPromo && (
+                      <p className="text-[10px] font-bold text-[#9E4E4D] truncate mt-0.5">
+                        🏷️ {extractBookingPromoInfo(apt).title}
+                      </p>
+                    )}
+                    {!isCompact && !isBlock && !extractBookingPromoInfo(apt).hasPromo && apt.notes && (
+                      <p className="text-[10px] text-[#8A736C] truncate mt-0.5">📝 {apt.notes}</p>
+                    )}
                   </div>
 
                   {/* Asa Táctil 44x44px + WhatsApp 1-Toque */}
@@ -436,6 +454,8 @@ const VisualAgendaTimeline = ({
                           date: apt.date || selectedDate || '',
                           timeSlot: apt.timeSlot || apt.time || '',
                           barberName: apt.barberName || '',
+                          promoTitle: extractBookingPromoInfo(apt).title,
+                          notes: apt.notes || '',
                         })}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -501,6 +521,22 @@ const VisualAgendaTimeline = ({
                 <X size={16} />
               </button>
             </div>
+
+            {editingApt &&
+              !editingApt.isBlock &&
+              (extractBookingPromoInfo(editingApt).hasPromo || editingApt.notes) && (
+                <div className="mt-3 p-3 rounded-2xl bg-[#FDF6F0] border border-[#DFB98A] space-y-1">
+                  {extractBookingPromoInfo(editingApt).hasPromo && (
+                    <p className="text-[11px] font-extrabold text-[#9E4E4D] flex items-center gap-1.5">
+                      <span>🏷️ OFERTA DEL TABLÓN:</span>
+                      <span className="truncate">{extractBookingPromoInfo(editingApt).title}</span>
+                    </p>
+                  )}
+                  {editingApt.notes && (
+                    <p className="text-[11px] text-[#6E5A54]">📝 {editingApt.notes}</p>
+                  )}
+                </div>
+              )}
 
             <form onSubmit={handleSaveSheet} className="mt-4 space-y-3.5">
               <div className="grid grid-cols-2 gap-2">
@@ -704,6 +740,8 @@ const VisualAgendaTimeline = ({
                         specialists.find((sp) => sp.id === form.barberId)?.name ||
                         editingApt.barberName ||
                         '',
+                      promoTitle: extractBookingPromoInfo(editingApt).title,
+                      notes: editingApt.notes || '',
                     })}
                     target="_blank"
                     rel="noopener noreferrer"

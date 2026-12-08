@@ -799,6 +799,82 @@ async function main() {
         `Zero duplicate client cards after approve (count=${beautyDedupeCounts.count}, linked=${beautyDedupeCounts.linkedName})`
       );
 
+      // Verify Promo -> Ticket -> My Bookings -> Self-Cancel (>2h) -> Owner Live Alert & Ack E2E
+      await pPage.goto(`${fsServer.baseUrl}/r/campodonico-nails`, { waitUntil: 'networkidle0' });
+      await pPage.waitForSelector('[data-testid="public-promo-book-btn"]');
+      await pPage.click('[data-testid="public-promo-book-btn"]');
+      await pPage.waitForSelector('[data-testid="selected-promo-banner"]');
+      await pPage.evaluate(() => {
+        const dateButtons = Array.from(document.querySelectorAll('.flex.items-center.gap-2.overflow-x-auto button'));
+        const pick = dateButtons[0]?.textContent?.includes('Hoy') ? dateButtons[1] : dateButtons[0];
+        pick?.click();
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      await pPage.click('[data-testid="booking-next-step"]');
+      await pPage.waitForSelector('[data-testid="public-phone-input"]');
+      await pPage.click('[data-testid="public-phone-input"]', { clickCount: 3 });
+      await pPage.type('[data-testid="public-phone-input"]', '655444555');
+      await pPage.click('[data-testid="public-name-input"]', { clickCount: 3 });
+      await pPage.type('[data-testid="public-name-input"]', 'Valeria SelfCancel');
+      await pPage.evaluate(() => {
+        const box = document.querySelector('[data-testid="rgpd-booking-section"] input[type="checkbox"]');
+        if (box && !box.checked) box.click();
+      });
+      await pPage.evaluate(() => {
+        const btn = Array.from(document.querySelectorAll('button[type="submit"]')).find((b) =>
+          b.textContent.includes('Confirmar Reserva')
+        );
+        btn?.click();
+      });
+      await pPage.waitForSelector('[data-testid="ticket-promo-badge"]', { timeout: 6000 });
+      await pPage.evaluate(() => {
+        const again = Array.from(document.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('Hacer otra reserva')
+        );
+        again?.click();
+      });
+      await pPage.waitForSelector('[data-testid="my-bookings-panel"]', { timeout: 5000 });
+      const beautyMyBookings = await pPage.evaluate(() => ({
+        count: document.querySelectorAll('[data-testid="my-booking-item"]').length,
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+      }));
+      check(
+        beautyMyBookings.count >= 1 && !beautyMyBookings.overflow,
+        `Beauty My Bookings panel renders active promo booking with 0px overflow (count=${beautyMyBookings.count})`
+      );
+
+      // Owner dashboard shows live OFERTA DEL TABLÓN alert
+      await pPage.goto(`${fsServer.baseUrl}/?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
+      await pPage.waitForSelector('[data-testid="owner-live-alerts"]', { timeout: 6000 });
+      const beautyOwnerPromoAlert = await pPage.evaluate(() => ({
+        text: document.querySelector('[data-testid="owner-live-alerts"]')?.textContent || '',
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+      }));
+      check(
+        beautyOwnerPromoAlert.text.includes('OFERTA DEL TABLÓN') && !beautyOwnerPromoAlert.overflow,
+        'Beauty Owner Dashboard shows incoming OFERTA DEL TABLÓN live alert with 0px overflow'
+      );
+
+      // Return to Beauty portal and self-cancel
+      await pPage.goto(`${fsServer.baseUrl}/r/campodonico-nails`, { waitUntil: 'networkidle0' });
+      await pPage.waitForSelector('[data-testid="self-cancel-booking-btn"]', { timeout: 5000 });
+      await pPage.click('[data-testid="self-cancel-booking-btn"]');
+      await pPage.waitForSelector('[data-testid="confirm-self-cancel-btn"]');
+      await pPage.click('[data-testid="confirm-self-cancel-btn"]');
+      await pPage.waitForSelector('[data-testid="self-cancel-notice"]', { timeout: 5000 });
+
+      // Owner sees Hueco liberado alert & acknowledges
+      await pPage.goto(`${fsServer.baseUrl}/?shop=campodonico-nails&pin=2023`, { waitUntil: 'networkidle0' });
+      await pPage.waitForSelector('[data-testid^="cancelled-alert-"]', { timeout: 6000 });
+      const beautyCancelAlertText = await pPage.evaluate(
+        () => document.querySelector('[data-testid^="cancelled-alert-"]')?.textContent || ''
+      );
+      check(beautyCancelAlertText.includes('Hueco liberado'), 'Beauty Owner sees Hueco liberado alert after self-cancellation');
+      await pPage.click('[data-testid^="ack-cancel-btn-"]');
+      await new Promise((r) => setTimeout(r, 350));
+      const beautyCancelRemaining = await pPage.evaluate(() => Boolean(document.querySelector('[data-testid^="cancelled-alert-"]')));
+      check(!beautyCancelRemaining, 'Clicking Enterado dismisses Beauty live cancellation alert');
+
       // Verify /entrar clean login route on mobile 390x844
       await pPage.goto(`${fsServer.baseUrl}/entrar`, { waitUntil: 'networkidle0' });
       const entrarBeauty = await pPage.evaluate(() => ({

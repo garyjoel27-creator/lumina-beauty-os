@@ -570,6 +570,12 @@ export async function dispatchSalonAction(shopSlug, pin, action, payload, option
         );
         const { list: updatedClients } = upsertClientInList(baseClients, data.client);
         saveLocalShopState(shopSlug, { clients: updatedClients }, storage);
+      } else if (action === 'ack_cancel' && payload?.appointmentId) {
+        const local = loadLocalShopState(shopSlug, storage);
+        const updatedApts = (local.appointments || []).map((a) =>
+          a.id === payload.appointmentId ? { ...a, cancelAlertSeen: true } : a
+        );
+        saveLocalShopState(shopSlug, { appointments: updatedApts }, storage);
       }
       return data;
     }

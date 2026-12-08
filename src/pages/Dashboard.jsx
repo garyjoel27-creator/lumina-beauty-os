@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useOutletContext, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Calendar,
@@ -29,6 +29,7 @@ import {
   buildAppointmentWhatsAppConfirmationUrl,
   buildCustomerPortalUrl,
   buildWhatsAppUrl,
+  extractBookingPromoInfo,
   getShopLocalDateTime,
   getActiveBarbers,
 } from '../lib/shopUtils';
@@ -323,6 +324,7 @@ const Dashboard = () => {
       clients.find((c) => String(c.name || '').toLowerCase().trim() === String(apt.clientName || '').toLowerCase().trim());
     const effectivePhone = apt.clientPhone || apt.phone || matchedServerClient?.phone || localMatched?.phone || '';
     const effectiveName = apt.clientName || matchedServerClient?.name || localMatched?.name || 'Clienta';
+    const aptPromo = extractBookingPromoInfo(apt);
     setWaConfirmPrompt({
       clientName: effectiveName,
       phone: effectivePhone,
@@ -340,6 +342,8 @@ const Dashboard = () => {
           date: apt.date || '',
           timeSlot: apt.timeSlot || apt.time || '',
           barberName: apt.barberName || '',
+          promoTitle: aptPromo.title,
+          notes: apt.notes || '',
         }),
     });
   };
@@ -385,6 +389,8 @@ const Dashboard = () => {
           date: created.date || '',
           timeSlot: created.timeSlot || created.time || '',
           barberName: created.barberName || '',
+          promoTitle: extractBookingPromoInfo(created).title,
+          notes: created.notes || '',
         }),
       });
     }
@@ -646,10 +652,61 @@ const Dashboard = () => {
     [appointments]
   );
 
+  const [dismissedPendingIds, setDismissedPendingIds] = useState([]);
+  const clientCancelledAlerts = useMemo(
+    () =>
+      appointments.filter(
+        (a) => a.status === 'cancelled' && a.cancelledBy === 'client' && !a.cancelAlertSeen
+      ),
+    [appointments]
+  );
+  const pendingLiveAlerts = useMemo(
+    () => pendingQr.filter((a) => !dismissedPendingIds.includes(a.id)),
+    [pendingQr, dismissedPendingIds]
+  );
+
+  const seenAlertIdsRef = useRef(null);
+  useEffect(() => {
+    const liveIds = [
+      ...clientCancelledAlerts.filter((a) => !a.isDemo).map((a) => `cancel:${a.id}`),
+      ...pendingLiveAlerts.filter((a) => !a.isDemo).map((a) => `pending:${a.id}`),
+    ];
+    if (seenAlertIdsRef.current === null) {
+      seenAlertIdsRef.current = new Set(liveIds);
+      return;
+    }
+    const hasFresh = liveIds.some((id) => !seenAlertIdsRef.current.has(id));
+    liveIds.forEach((id) => seenAlertIdsRef.current.add(id));
+    if (hasFresh) {
+      soundFx.playAlert?.();
+    }
+  }, [clientCancelledAlerts, pendingLiveAlerts]);
+
+  const handleAckCancelAlert = async (apt) => {
+    soundFx.playClick();
+    const next = appointments.map((a) =>
+      a.id === apt.id ? { ...a, cancelAlertSeen: true } : a
+    );
+    persistAppointments(next);
+    if (!apt.isDemo) {
+      const res = await dispatchSalonAction(activeShopSlug, resolvedPin, 'ack_cancel', {
+        appointmentId: apt.id,
+      });
+      if (res?.appointments) {
+        persistAppointments(res.appointments);
+      }
+    }
+  };
+
   const todayCount = useMemo(
     () =>
       appointments.filter(
-        (a) => a.date === selectedDate && !a.isBlock && a.status !== 'rejected' && a.status !== 'expired'
+        (a) =>
+          a.date === selectedDate &&
+          !a.isBlock &&
+          a.status !== 'rejected' &&
+          a.status !== 'expired' &&
+          a.status !== 'cancelled'
       ).length,
     [appointments, selectedDate]
   );
@@ -695,6 +752,119 @@ const Dashboard = () => {
           </button>
         </div>
       </div>
+
+      {/* Avisos en directo para la dirección (Cancelaciones + Nuevas Reservas/Ofertas QR) */}
+      {(clientCancelledAlerts.length > 0 || pendingLiveAlerts.length > 0) && (
+        <section
+          data-testid="owner-live-alerts"
+          aria-label="Avisos de agenda en directo"
+          className="space-y-2.5"
+        >
+          {clientCancelledAlerts.map((apt) => {
+            const promoInfo = extractBookingPromoInfo(apt);
+            const digits = String(apt.clientPhone || apt.phone || '').replace(/\D/g, '');
+            const waPhone = digits.length === 9 ? `34${digits}` : digits;
+            const waHref =
+              waPhone.length >= 9
+                ? buildWhatsAppUrl(
+                    apt.clientPhone || apt.phone,
+                    `¡Hola ${apt.clientName || 'clienta'}! Hemos recibido la cancelación de tu cita del ${apt.date || ''} a las ${apt.timeSlot || apt.time || ''} en ${activeShop?.name || 'nuestro salón'}. Si deseas reagendar otro horario, escríbenos por aquí.`
+                  )
+                : null;
+            return (
+              <div
+                key={`cancel-${apt.id}`}
+                data-testid={`cancelled-alert-${apt.id}`}
+                className="pearl-card p-3.5 border-[#E8B2AE] bg-[#FDECEB] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#9E3836] flex items-center gap-1.5 flex-wrap">
+                    <span>
+                      🔴 Hueco liberado: {apt.clientName} canceló ({apt.date || 'Hoy'} · {apt.timeSlot || apt.time})
+                    </span>
+                    {promoInfo.hasPromo && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#DFB98A] text-[#9E4E4D] text-[10px]">
+                        🏷️ {promoInfo.title}
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-xs text-[#6E5A54] mt-0.5 truncate">
+                    {apt.serviceName || 'Tratamiento Beauty'}
+                    {apt.barberName ? ` · Con ${apt.barberName}` : ''} · El horario vuelve a estar disponible para reservar.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {waHref && (
+                    <a
+                      href={waHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => soundFx.playClick()}
+                      className="px-3 py-2 rounded-xl bg-white border border-[#BDD8C9] text-[#2B5944] text-xs font-bold flex items-center gap-1"
+                    >
+                      <MessageCircle size={13} />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    data-testid={`ack-cancel-btn-${apt.id}`}
+                    onClick={() => handleAckCancelAlert(apt)}
+                    className="px-3.5 py-2 rounded-xl bg-[#9E3836] hover:bg-[#822B29] text-white text-xs font-bold cursor-pointer"
+                  >
+                    ✓ Enterado
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {pendingLiveAlerts.slice(0, 3).map((apt) => {
+            const promoInfo = extractBookingPromoInfo(apt);
+            return (
+              <div
+                key={`pending-${apt.id}`}
+                data-testid={`pending-alert-${apt.id}`}
+                className="pearl-card p-3.5 border-[#DFB98A] bg-[#FDF6F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#8C5B21] flex items-center gap-1.5 flex-wrap">
+                    <span>
+                      🔔 Nueva reserva QR: {apt.clientName} · {apt.date || 'Hoy'} {apt.timeSlot || apt.time}
+                    </span>
+                    {promoInfo.hasPromo && (
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-[#DFB98A] text-[#9E4E4D] text-[10px]">
+                        🏷️ OFERTA DEL TABLÓN: {promoInfo.title}
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-xs text-[#6E5A54] mt-0.5 truncate">
+                    {apt.serviceName || 'Tratamiento Beauty'}
+                    {apt.notes ? ` · 📝 ${apt.notes}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleApproveAppointment(apt)}
+                    className="px-3.5 py-2 rounded-xl bg-[#5C8A74] hover:bg-[#4C7863] text-white text-xs font-bold cursor-pointer"
+                  >
+                    ✓ Aceptar ahora
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedPendingIds((prev) => [...prev, apt.id])}
+                    aria-label="Ocultar aviso superior"
+                    className="p-2 rounded-xl bg-white border border-[#E9D9CF] text-[#6E5A54] cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -804,6 +974,7 @@ const Dashboard = () => {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {pendingQr.map((apt) => {
+              const promoInfo = extractBookingPromoInfo(apt);
               const confirmWa = buildAppointmentWhatsAppConfirmationUrl({
                 shop: activeShop,
                 shopSlug: activeShopSlug,
@@ -813,6 +984,8 @@ const Dashboard = () => {
                 date: apt.date || '',
                 timeSlot: apt.timeSlot || apt.time || '',
                 barberName: apt.barberName || '',
+                promoTitle: promoInfo.title,
+                notes: apt.notes || '',
               });
               return (
                 <div
@@ -828,7 +1001,16 @@ const Dashboard = () => {
                     </div>
                     <p className="text-xs text-[#6E5A54] mt-0.5">
                       {apt.serviceName} ({apt.durationMinutes || 60} min)
+                      {apt.barberName ? ` · ${apt.barberName}` : ''}
                     </p>
+                    {promoInfo.hasPromo && (
+                      <span className="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full bg-[#FDF6F0] border border-[#DFB98A] text-[#9E4E4D] text-[10px] font-extrabold uppercase">
+                        🏷️ OFERTA DEL TABLÓN: {promoInfo.title}
+                      </span>
+                    )}
+                    {apt.notes && (
+                      <p className="text-[11px] text-[#6E5A54] mt-1">📝 {apt.notes}</p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <button

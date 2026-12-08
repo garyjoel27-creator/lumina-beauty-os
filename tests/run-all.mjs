@@ -50,6 +50,7 @@ import {
   NAIL_POLISH_COLORS,
   matchClientsByQuery,
   getActiveBarbers,
+  getShopLocalDateTime,
 } from '../src/lib/shopUtils.js';
 import {
   mergeSyncedAppointments,
@@ -1755,6 +1756,217 @@ await test('35. Booksy-style 15m/45m interval slots open exact remainder (10:45 
   const slot1045 = pubState.availability.find((s) => s.time === '10:45');
   assert.equal(slot1030?.barbers?.find((b) => b.barberId === assignedId)?.available, false);
   assert.equal(slot1045?.barbers?.find((b) => b.barberId === assignedId)?.available, true);
+});
+
+await test('36. Promo traceability, RGPD-safe lookup, 2h self-cancel guard, slot release & Owner live cancel ack', async () => {
+  resetMemoryStore();
+  const slug = 'campodonico-nails';
+  const shop = await getShopConfig(slug);
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({
+        action: 'update_shop_schedule',
+        payload: { schedule: { workDays: [0, 1, 2, 3, 4, 5, 6], openTime: '00:00', closeTime: '23:59', slotMinutes: 15 } },
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+
+  const pubInit = await (
+    await bookingHandler(
+      new Request(`http://localhost/api/shops/${slug}/public-state`),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(pubInit.shop?.cancelMinMinutes, 120);
+
+  const futureIso = getShopLocalDateTime(shop, new Date(Date.now() + 48 * 60 * 60 * 1000)).isoDate;
+  const bFutureRes = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: 'Paula Bono',
+        clientPhone: '666 111 222',
+        date: futureIso,
+        timeSlot: '11:00',
+        durationMinutes: 45,
+        serviceName: 'Manicura Rusa',
+        notes: 'Promo / Producto: Bono Glow 5 Sesiones (110€)',
+        promo: { id: 'promo-beauty-bono', title: 'Bono Glow 5 Sesiones', price: '110€' },
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(bFutureRes.status, 201);
+  const bFuture = await bFutureRes.json();
+  assert.equal(bFuture.bookingCode?.length, 6);
+  assert.ok(bFuture.cancelToken?.length >= 12);
+  assert.equal(bFuture.promo?.title, 'Bono Glow 5 Sesiones');
+
+  // Phone-only lookup without bookingCode / token returns empty (RGPD privacy)
+  const phoneOnlyLookup = await (
+    await bookingHandler(
+      new Request(`http://localhost/api/shops/${slug}/booking`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'lookup_my_bookings', phone: '666 111 222' }),
+      }),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(phoneOnlyLookup.bookings.length, 0);
+
+  const tokenLookup = await (
+    await bookingHandler(
+      new Request(`http://localhost/api/shops/${slug}/booking`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'lookup_my_bookings', tokens: [bFuture.cancelToken] }),
+      }),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(tokenLookup.bookings.length, 1);
+  assert.equal(tokenLookup.bookings[0].canSelfCancel, true);
+  assert.equal(tokenLookup.bookings[0].promo?.title, 'Bono Glow 5 Sesiones');
+  assert.equal(tokenLookup.bookings[0].cancelToken, undefined);
+
+  const codeLookup = await (
+    await bookingHandler(
+      new Request(`http://localhost/api/shops/${slug}/booking`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'lookup_my_bookings',
+          phone: '666111222',
+          bookingCode: bFuture.bookingCode,
+        }),
+      }),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(codeLookup.bookings.length, 1);
+
+  const approveRes = await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'approve', payload: { appointmentId: bFuture.bookingId } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(approveRes.status, 200);
+  const approveJson = await approveRes.json();
+  assert.equal(
+    Boolean(approveJson.matchedClient?.bonos?.some((b) => String(b.name).includes('Bono Glow 5 Sesiones'))),
+    true
+  );
+  assert.equal(decodeURIComponent(approveJson.whatsappUrl || '').includes('Bono Glow 5 Sesiones'), true);
+
+  const syncGet = await (
+    await syncHandler(
+      new Request(`http://localhost/api/shops/${slug}/sync`, { headers: { 'x-shop-pin': '2023' } }),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(syncGet.appointments.some((a) => Boolean(a.cancelToken)), false);
+
+  const cancelOkRes = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'cancel_booking',
+        bookingId: bFuture.bookingId,
+        cancelToken: bFuture.cancelToken,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(cancelOkRes.status, 200);
+  const cancelOkJson = await cancelOkRes.json();
+  assert.equal(cancelOkJson.cancelledBy, 'client');
+
+  const assignedSpecialist = bFuture.appointment?.barberId;
+  const pubAfterCancel = await (
+    await bookingHandler(
+      new Request(`http://localhost/api/shops/${slug}/public-state?date=${futureIso}&durationMinutes=45`),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(
+    pubAfterCancel.availability.find((s) => s.time === '11:00')?.barbers?.find((b) => b.barberId === assignedSpecialist)?.available,
+    true
+  );
+
+  await syncHandler(
+    new Request(`http://localhost/api/shops/${slug}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
+      body: JSON.stringify({ action: 'ack_cancel', payload: { appointmentId: bFuture.bookingId } }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  const syncAfterAck = await (
+    await syncHandler(
+      new Request(`http://localhost/api/shops/${slug}/sync`, { headers: { 'x-shop-pin': '2023' } }),
+      { params: { shopSlug: slug } }
+    )
+  ).json();
+  assert.equal(syncAfterAck.appointments.find((a) => a.id === bFuture.bookingId)?.cancelAlertSeen, true);
+
+  // Late self-cancellation < 120 min rejected cleanly
+  const probeMs = Date.now() + 30 * 60 * 1000;
+  const probeLocal = getShopLocalDateTime(shop, new Date(probeMs));
+  const useLateNextDay = probeLocal.totalMinutes >= 23 * 60;
+  const lateLocal = useLateNextDay
+    ? getShopLocalDateTime(shop, new Date(probeMs + 60 * 60 * 1000))
+    : probeLocal;
+  const roundedMins = Math.ceil(lateLocal.totalMinutes / 15) * 15;
+  const lateSlot = `${String(Math.floor(roundedMins / 60)).padStart(2, '0')}:${String(roundedMins % 60).padStart(2, '0')}`;
+
+  const bLateRes = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'appointment',
+        clientName: 'Lucía Tarde',
+        clientPhone: '666 999 888',
+        date: lateLocal.isoDate,
+        timeSlot: lateSlot,
+        durationMinutes: 15,
+        serviceName: 'Diseño de Cejas',
+        rgpdConsent: VALID_RGPD_CONSENT,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(bLateRes.status, 201);
+  const bLate = await bLateRes.json();
+
+  const lateCancelRes = await bookingHandler(
+    new Request(`http://localhost/api/shops/${slug}/booking`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'cancel_booking',
+        bookingId: bLate.bookingId,
+        cancelToken: bLate.cancelToken,
+      }),
+    }),
+    { params: { shopSlug: slug } }
+  );
+  assert.equal(lateCancelRes.status, 400);
+  const lateCancelJson = await lateCancelRes.json();
+  assert.equal(lateCancelJson.error, 'cancel_too_late');
+  assert.equal(lateCancelJson.cancelMinMinutes, 120);
 });
 
 console.log(`\n---------------------------------------------------------------------`);

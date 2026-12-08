@@ -65,7 +65,11 @@ class SoundFxEngine {
   }
 
   triggerHaptic(ms = 10) {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function' &&
+      (!navigator.userActivation || navigator.userActivation.hasBeenActive)
+    ) {
       try {
         navigator.vibrate(ms);
       } catch {
