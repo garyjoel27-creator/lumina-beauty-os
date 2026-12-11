@@ -29,6 +29,7 @@ import {
   maybeCreateDailySnapshot,
   listShopBackups,
   restoreShopBackup,
+  normalizeBono,
 } from './lib/blobsClient.js';
 
 const PIN_MAX_FAILED_ATTEMPTS = 5;
@@ -86,16 +87,19 @@ function attachPromoToClientOnApprove(client, target) {
     if (!already) {
       const numMatch = promo.title.match(/(\d+)\s*(?:cortes?|sesiones?|citas?|manicuras?|pedicuras?|servicios?|usos?)/i);
       const totalSessions = numMatch ? Math.max(2, Math.min(20, Number(numMatch[1]))) : 4;
-      client.bonos.unshift({
+      client.bonos.unshift(normalizeBono({
         id: `bono-qr-${target.id}`,
         appointmentId: target.id,
         name: promo.title,
+        title: promo.title,
         totalSessions,
+        total: totalSessions,
         usedSessions: 1,
+        used: 1,
         status: 'active',
         source: 'promo_qr',
         createdAt: Date.now(),
-      });
+      }));
       changed = true;
     }
   }
@@ -191,6 +195,47 @@ export function formatWhatsAppNumber(phone) {
   if (!digits || digits.length < 9) return null;
   if (digits.length === 9) return `34${digits}`;
   return digits;
+}
+
+function parseSlotMinutes(timeVal) {
+  if (typeof timeVal === 'string' && timeVal.includes(':')) {
+    const [h, m] = timeVal.split(':').map(Number);
+    if (!isNaN(h) && !isNaN(m)) return h * 60 + m;
+  }
+  return -1;
+}
+
+function isSlotTakenByOtherActive(appointments, target, shop, now) {
+  const targetStart = parseSlotMinutes(target?.timeSlot || target?.time);
+  if (targetStart < 0 || !target?.date) return false;
+  const targetDur = Math.max(15, Number(target.durationMinutes) || Number(shop?.schedule?.slotMinutes || 30));
+  const targetEnd = targetStart + targetDur;
+  const specialistsCount = Array.isArray(shop?.barbers) ? shop.barbers.length : 1;
+
+  return appointments.some((other) => {
+    if (!other || String(other.id) === String(target.id)) return false;
+    if (other.date !== target.date) return false;
+    const isActive =
+      other.status === 'confirmed' ||
+      other.status === 'seated' ||
+      (other.status === 'pending' && other.holdExpiresAt && other.holdExpiresAt > now);
+    if (!isActive) return false;
+    if (
+      specialistsCount > 1 &&
+      target.barberId &&
+      target.barberId !== 'any' &&
+      other.barberId &&
+      other.barberId !== 'any' &&
+      String(other.barberId) !== String(target.barberId)
+    ) {
+      return false;
+    }
+    const otherStart = parseSlotMinutes(other.timeSlot || other.time);
+    if (otherStart < 0) return false;
+    const otherDur = Math.max(15, Number(other.durationMinutes) || Number(shop?.schedule?.slotMinutes || 30));
+    const otherEnd = otherStart + otherDur;
+    return targetStart < otherEnd && targetEnd > otherStart;
+  });
 }
 
 export default async function handler(request, context) {
@@ -363,8 +408,21 @@ export default async function handler(request, context) {
     const etag = shopVersion > 0 ? `"v-${shopVersion}"` : null;
     const ifNoneMatch = request.headers.get('if-none-match');
     const sinceParam = url.searchParams.get('since');
+    const now = Date.now();
 
-    if (etag && (ifNoneMatch === etag || (sinceParam && String(sinceParam) === String(shopVersion)))) {
+    let appointments = await getShopAppointments(shopSlug);
+
+    // Auto-expire pending holds BEFORE evaluating 304 Not Modified
+    let hasExpiredChanges = false;
+    appointments = appointments.map((a) => {
+      if (a.status === 'pending' && a.holdExpiresAt && a.holdExpiresAt <= now) {
+        hasExpiredChanges = true;
+        return { ...a, status: 'expired' };
+      }
+      return a;
+    });
+
+    if (!hasExpiredChanges && etag && (ifNoneMatch === etag || (sinceParam && String(sinceParam) === String(shopVersion)))) {
       return new Response(null, {
         status: 304,
         headers: {
@@ -376,27 +434,20 @@ export default async function handler(request, context) {
       });
     }
 
-    let appointments = await getShopAppointments(shopSlug);
     const queue = await getShopQueue(shopSlug);
     const rawClients = await getShopClients(shopSlug);
     const clients = refreshClientMediaSignatures(shopSlug, rawClients, shop.pin);
     const dailySales = await getShopSales(shopSlug);
-    const now = Date.now();
 
-    let hasExpiredChanges = false;
-    appointments = appointments.map((a) => {
-      if (a.status === 'pending' && a.holdExpiresAt && a.holdExpiresAt <= now) {
-        hasExpiredChanges = true;
-        return { ...a, status: 'expired' };
-      }
-      return a;
-    });
-
+    let activeVersion = shopVersion;
     let activeEtag = etag;
     if (hasExpiredChanges) {
       await setShopAppointments(shopSlug, appointments);
       const nextVersion = await getShopVersion(shopSlug);
-      if (nextVersion > 0) activeEtag = `"v-${nextVersion}"`;
+      if (nextVersion > 0) {
+        activeVersion = nextVersion;
+        activeEtag = `"v-${nextVersion}"`;
+      }
     }
 
     const enrichedAppointments = appointments.map((apt) => {
@@ -416,7 +467,7 @@ export default async function handler(request, context) {
         success: true,
         shopSlug,
         timestamp: now,
-        syncVersion: shopVersion,
+        syncVersion: activeVersion,
         config: safeShopConfig,
         appointments: enrichedAppointments,
         queue,
@@ -465,9 +516,23 @@ export default async function handler(request, context) {
         }
 
         const target = appointments[idx];
+        const approveNow = Date.now();
+        const wasExpired =
+          target.status === 'expired' ||
+          (target.status === 'pending' && target.holdExpiresAt && target.holdExpiresAt <= approveNow);
+        if (wasExpired && isSlotTakenByOtherActive(appointments, target, shop, approveNow)) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: 'slot_expired_or_taken',
+              message: 'Esta reserva expiró y el hueco ya ha sido ocupado por otra cita.',
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+          );
+        }
         target.status = 'confirmed';
         target.holdExpiresAt = null;
-        target.confirmedAt = Date.now();
+        target.confirmedAt = approveNow;
 
         const normPhone = normalizePhone(target.clientPhone || target.phone);
         let matchedClient =
@@ -481,7 +546,7 @@ export default async function handler(request, context) {
             id: `c-qr-${target.id}`,
             name: target.clientName,
             phone: target.clientPhone || target.phone,
-            avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=300',
+            avatar: '',
             treatment: target.serviceName || (isNails ? 'Uñas acrílicas Talla S' : 'Color / Tinte Orgánico'),
             lastVisit: 'Alta QR',
             nailShape: isNails ? 'Almendra' : undefined,
@@ -579,6 +644,83 @@ export default async function handler(request, context) {
         );
       }
 
+      if (action === 'seat') {
+        const { queueId, chairId, appointmentId } = payload;
+        if (queueId) {
+          const updatedQueue = queue.filter((q) => String(q.id) !== String(queueId));
+          await setShopQueue(shopSlug, updatedQueue);
+        }
+        if (appointmentId) {
+          const aptIndex = appointments.findIndex((a) => String(a.id) === String(appointmentId));
+          if (aptIndex !== -1) {
+            appointments[aptIndex].status = 'seated';
+            appointments[aptIndex].chairId = chairId;
+            await setShopAppointments(shopSlug, appointments);
+          }
+        }
+        return new Response(
+          JSON.stringify({ success: true, action: 'seat', chairId, queueId, appointmentId }),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+        );
+      }
+
+      if (action === 'finish') {
+        const { chairId, clientId, appointmentId, serviceName, formulaNotes, skipClientAppend } = payload;
+        if (appointmentId) {
+          const aptIndex = appointments.findIndex((a) => String(a.id) === String(appointmentId));
+          if (aptIndex !== -1) {
+            appointments[aptIndex] = {
+              ...appointments[aptIndex],
+              status: 'completed',
+              completedAt: Date.now(),
+            };
+            await setShopAppointments(shopSlug, appointments);
+          }
+        }
+        if (!skipClientAppend && clientId && (formulaNotes || serviceName)) {
+          const clientIndex = clients.findIndex((c) => String(c.id) === String(clientId));
+          if (clientIndex !== -1) {
+            const client = clients[clientIndex];
+            const visitDate = new Date().toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
+            client.treatments = [
+              {
+                id: `t-${Date.now()}`,
+                name: serviceName || 'Tratamiento en Cabina',
+                formula: formulaNotes || '',
+                date: visitDate,
+                timestamp: Date.now(),
+              },
+              ...(client.treatments || []),
+            ];
+            client.lastVisit = visitDate;
+            if (serviceName) client.treatment = serviceName;
+            client.completedVisits = (client.completedVisits || 0) + 1;
+            client.updatedAt = Date.now();
+            clients[clientIndex] = client;
+            await setShopClients(shopSlug, clients);
+          }
+        }
+        return new Response(
+          JSON.stringify({ success: true, action: 'finish', chairId, appointmentId: appointmentId || null }),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+        );
+      }
+
+      if (action === 'update_duration') {
+        const appointmentId = payload?.appointmentId || payload?.id;
+        const clamped = Math.max(15, Math.min(240, Number(payload?.durationMinutes) || 60));
+        const idx = appointments.findIndex((a) => String(a.id) === String(appointmentId));
+        if (idx !== -1) {
+          appointments[idx].durationMinutes = clamped;
+          appointments[idx].updatedAt = Date.now();
+          await setShopAppointments(shopSlug, appointments);
+        }
+        return new Response(
+          JSON.stringify({ success: true, action: 'update_duration', appointmentId, durationMinutes: clamped }),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+        );
+      }
+
       if (action === 'reschedule') {
         const appointmentId = payload?.appointmentId || payload?.id;
         const idx = appointments.findIndex((a) => a.id === appointmentId);
@@ -630,6 +772,7 @@ export default async function handler(request, context) {
         if (existingIdx !== -1) appointments[existingIdx] = newApt;
         else appointments.push(newApt);
         await setShopAppointments(shopSlug, appointments);
+        await maybeCreateDailySnapshot(shopSlug).catch(() => {});
         return new Response(
           JSON.stringify({ success: true, action: 'add_appointment', appointment: newApt }),
           { status: 201, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }

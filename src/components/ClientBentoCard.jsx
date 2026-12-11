@@ -59,8 +59,14 @@ const ClientBentoCard = ({ client, vertical = 'nails', onRepeatToday }) => {
   const isNails = vertical === 'nails';
   const radar = getRetentionRadarAlert(client, vertical, Date.now(), activeShopSlug);
   const latest = client.treatments?.[0];
-  const activeBono = client.bonos?.[0];
-  const bonoRemaining = activeBono ? Math.max(0, activeBono.total - activeBono.used) : 0;
+  const activeBono = (Array.isArray(client.bonos) ? client.bonos : []).find((b) => {
+    const total = Number(b?.totalSessions ?? b?.total ?? 0);
+    const used = Number(b?.usedSessions ?? b?.used ?? 0);
+    return b && b.status !== 'completed' && total > used;
+  });
+  const bonoRemaining = activeBono
+    ? Math.max(0, Number(activeBono.totalSessions ?? activeBono.total ?? 0) - Number(activeBono.usedSessions ?? activeBono.used ?? 0))
+    : 0;
   const portraitSrc = getClientPortrait(client);
   const initials = (client.name || 'C')
     .trim()

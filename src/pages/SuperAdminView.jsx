@@ -21,6 +21,7 @@ import {
   SHOP_CAMPODONICO_NAILS_CONFIG,
   SHOP_PELUQUERIA_ESTETICA_CONFIG,
   normalizeShopSlug,
+  sanitizeSlugInput,
 } from '../lib/shopUtils';
 
 const SUPERADMIN_KEY_STORAGE = 'lumina_beauty_superadmin_session_key';
@@ -273,8 +274,11 @@ const SuperAdminView = () => {
               value={newForm.slug}
               onChange={(e) => {
                 setSlugTouched(Boolean(e.target.value.trim()));
-                setNewForm((f) => ({ ...f, slug: normalizeShopSlug(e.target.value) }));
+                setNewForm((f) => ({ ...f, slug: sanitizeSlugInput(e.target.value) }));
               }}
+              onBlur={(e) =>
+                setNewForm((f) => ({ ...f, slug: normalizeShopSlug(e.target.value) }))
+              }
               placeholder="slug-url (ej. studio-rose)"
               className="px-3.5 py-2.5 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] text-xs font-mono"
             />

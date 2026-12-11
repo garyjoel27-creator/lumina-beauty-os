@@ -130,6 +130,42 @@ function sanitizeBookingPromo(rawPromo, rawNotes) {
   return null;
 }
 
+const BOOKING_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateBookingCode() {
+  const bytes = crypto.randomBytes(6);
+  let code = '';
+  for (let i = 0; i < 6; i += 1) {
+    code += BOOKING_CODE_ALPHABET[bytes[i] % BOOKING_CODE_ALPHABET.length];
+  }
+  return code;
+}
+
+function getFallbackBookingCode(apt) {
+  if (apt?.bookingCode) {
+    return String(apt.bookingCode).trim().toUpperCase().replace(/^#/, '');
+  }
+  return String(apt?.id || '')
+    .replace(/[^A-Z0-9]/gi, '')
+    .slice(-6)
+    .toUpperCase();
+}
+
+function resolveDayBreakRange(daySchedule = {}, shopSchedule = {}) {
+  const rawStart = daySchedule?.breakStart ?? shopSchedule?.breakStart;
+  const rawEnd = daySchedule?.breakEnd ?? shopSchedule?.breakEnd;
+  if (!rawStart || !rawEnd) return null;
+  const start = getScheduleMinutes(rawStart, -1);
+  const end = getScheduleMinutes(rawEnd, -1);
+  if (start < 0 || end < 0 || end <= start) return null;
+  return { start, end, startStr: String(rawStart), endStr: String(rawEnd) };
+}
+
+function overlapsBreak(slotStart, slotEnd, breakRange) {
+  if (!breakRange) return false;
+  return slotStart < breakRange.end && slotEnd > breakRange.start;
+}
+
 function matchesBookingCredentials(apt, { tokens = [], phoneKey = '', bookingCode = '' }) {
   if (!apt) return false;
   const aptToken = String(apt.cancelToken || '').trim();
@@ -137,7 +173,7 @@ function matchesBookingCredentials(apt, { tokens = [], phoneKey = '', bookingCod
     return true;
   }
   const aptPhoneKey = normalizePhoneKey(apt.clientPhone || apt.rawPhone || apt.phone);
-  const aptCode = String(apt.bookingCode || apt.id?.slice(-6) || '').toUpperCase().replace(/^#/, '');
+  const aptCode = getFallbackBookingCode(apt);
   if (phoneKey && bookingCode && aptPhoneKey && aptPhoneKey === phoneKey && aptCode === bookingCode) {
     return true;
   }
@@ -166,17 +202,21 @@ function appointmentMatchesSpecialist(apt, specialistObj, allSpecialists = []) {
   return false;
 }
 
-function generateTimeSlots(openTime = '09:30', closeTime = '19:30', intervalMinutes = 30) {
+function generateTimeSlots(openTime = '09:30', closeTime = '19:30', intervalMinutes = 30, breakRange = null) {
   const slots = [];
   const openMins = getScheduleMinutes(openTime, 9 * 60 + 30);
   const endMinutes = getScheduleMinutes(closeTime, 19 * 60 + 30);
-  const step = Number(intervalMinutes) || 30;
+  const step = Math.max(15, Math.min(180, Number(intervalMinutes) || 30));
+  if (endMinutes <= openMins) return slots;
   let currentMinutes = openMins;
 
   while (currentMinutes + step <= endMinutes) {
-    const h = String(Math.floor(currentMinutes / 60)).padStart(2, '0');
-    const m = String(currentMinutes % 60).padStart(2, '0');
-    slots.push(`${h}:${m}`);
+    const insideBreak = Boolean(breakRange && currentMinutes >= breakRange.start && currentMinutes < breakRange.end);
+    if (!insideBreak) {
+      const h = String(Math.floor(currentMinutes / 60)).padStart(2, '0');
+      const m = String(currentMinutes % 60).padStart(2, '0');
+      slots.push(`${h}:${m}`);
+    }
     currentMinutes += step;
   }
   return slots;
@@ -278,7 +318,7 @@ export default async function handler(request, context) {
       rlState.attempts = 0;
       rlState.windowStart = now;
     }
-    if ((rlState.attempts || 0) >= 30) {
+    if ((rlState.attempts || 0) >= 60) {
       return new Response(
         JSON.stringify({ success: false, error: 'rate_limited', recognized: false }),
         { status: 429, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
@@ -297,7 +337,7 @@ export default async function handler(request, context) {
     const hasActiveBono = Boolean(
       matched &&
         Array.isArray(matched.bonos) &&
-        matched.bonos.some((b) => Number(b?.used || 0) < Number(b?.total || 0))
+        matched.bonos.some((b) => Number(b?.used ?? b?.usedSessions ?? 0) < Number(b?.total ?? b?.totalSessions ?? 0))
     );
 
     return new Response(
@@ -354,7 +394,8 @@ export default async function handler(request, context) {
     const dayOpenTime = daySchedule.openTime ?? shop.schedule?.openTime ?? '09:30';
     const dayCloseTime = daySchedule.closeTime ?? shop.schedule?.closeTime ?? '19:30';
     const closeMinutes = getScheduleMinutes(dayCloseTime, 19 * 60 + 30);
-    const defaultStep = Number(shop.schedule?.slotMinutes || shop.schedule?.slotIntervalMinutes || 30);
+    const defaultStep = Math.max(15, Math.min(180, Number(shop.schedule?.slotMinutes || shop.schedule?.slotIntervalMinutes || 30)));
+    const breakRange = resolveDayBreakRange(daySchedule, shop.schedule);
 
     let effectiveReqDuration = defaultStep;
     if (!isNaN(requestedDurationParam) && requestedDurationParam >= 15) {
@@ -364,7 +405,7 @@ export default async function handler(request, context) {
       if (matchedSvc?.durationMinutes) effectiveReqDuration = Number(matchedSvc.durationMinutes);
     }
 
-    const timeSlots = isDayOpen ? generateTimeSlots(dayOpenTime, dayCloseTime, defaultStep) : [];
+    const timeSlots = isDayOpen ? generateTimeSlots(dayOpenTime, dayCloseTime, defaultStep, breakRange) : [];
     const configuredSpecialists =
       Array.isArray(shop.barbers) && shop.barbers.length > 0
         ? shop.barbers
@@ -376,10 +417,12 @@ export default async function handler(request, context) {
       const slotStart = getScheduleMinutes(time, 0);
       const slotEnd = slotStart + effectiveReqDuration;
       const fitsBeforeClose = slotEnd <= closeMinutes;
-      const isPast = targetDate === localNow.isoDate && slotStart <= localNow.totalMinutes;
+      const fitsWithoutBreak = !overlapsBreak(slotStart, slotEnd, breakRange);
+      const isPast = targetDate < localNow.isoDate || (targetDate === localNow.isoDate && slotStart <= localNow.totalMinutes);
+      const slotEligible = !isPast && fitsBeforeClose && fitsWithoutBreak;
 
       const specialistAvailability = specialists.map((sp) => {
-        if (!fitsBeforeClose) return { barberId: sp.id, available: false };
+        if (!slotEligible) return { barberId: sp.id, available: false };
         const isBooked = dayAppointments.some((a) => {
           if (!appointmentMatchesSpecialist(a, sp, specialists)) return false;
           const aptTime = a.timeSlot || a.time;
@@ -391,7 +434,7 @@ export default async function handler(request, context) {
         return { barberId: sp.id, available: !isBooked };
       });
 
-      const anyAvailable = fitsBeforeClose && specialistAvailability.some((s) => s.available);
+      const anyAvailable = slotEligible && specialistAvailability.some((s) => s.available);
       return { time, available: anyAvailable, isPast, barbers: specialistAvailability };
     });
 
@@ -472,22 +515,6 @@ export default async function handler(request, context) {
 
     // SELF-SERVICE LOOKUP: list active bookings authenticated by device token or phone + #code
     if (type === 'lookup_my_bookings') {
-      const ipHash = hashClientIp(request);
-      const rlScope = `my_bookings_${ipHash}`;
-      const rlNow = Date.now();
-      const rlState = (await getRateLimitState(shopSlug, rlScope)) || { attempts: 0, windowStart: rlNow };
-      if (rlState.windowStart && rlNow - rlState.windowStart > 15 * 60 * 1000) {
-        rlState.attempts = 0;
-        rlState.windowStart = rlNow;
-      }
-      if ((rlState.attempts || 0) >= 40) {
-        return new Response(JSON.stringify({ success: false, error: 'rate_limited', bookings: [] }), {
-          status: 429,
-          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
-        });
-      }
-      await setRateLimitState(shopSlug, rlScope, { attempts: (rlState.attempts || 0) + 1, windowStart: rlState.windowStart || rlNow });
-
       const cleanTokens = Array.isArray(body.tokens) ? body.tokens.map((t) => String(t || '').trim()).filter(Boolean) : [];
       const cleanPhoneKey = normalizePhoneKey(body.phone || body.clientPhone || '');
       const cleanCode = String(body.bookingCode || '').trim().toUpperCase().replace(/^#/, '');
@@ -499,6 +526,26 @@ export default async function handler(request, context) {
           headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store, max-age=0' },
         });
       }
+
+      const ipHash = hashClientIp(request);
+      const isManualCodeLookup = Boolean(cleanPhoneKey && cleanCode);
+      const rlScope = isManualCodeLookup
+        ? `my_bookings_code_${ipHash}_${cleanPhoneKey.slice(-6) || 'x'}`
+        : `my_bookings_tok_${ipHash}`;
+      const rlLimit = isManualCodeLookup ? 30 : 120;
+      const rlNow = Date.now();
+      const rlState = (await getRateLimitState(shopSlug, rlScope)) || { attempts: 0, windowStart: rlNow };
+      if (rlState.windowStart && rlNow - rlState.windowStart > 15 * 60 * 1000) {
+        rlState.attempts = 0;
+        rlState.windowStart = rlNow;
+      }
+      if ((rlState.attempts || 0) >= rlLimit) {
+        return new Response(JSON.stringify({ success: false, error: 'rate_limited', bookings: [] }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        });
+      }
+      await setRateLimitState(shopSlug, rlScope, { attempts: (rlState.attempts || 0) + 1, windowStart: rlState.windowStart || rlNow });
 
       const localNow = getShopLocalNow(shop, rlNow);
       const appointments = await getShopAppointments(shopSlug);
@@ -515,7 +562,7 @@ export default async function handler(request, context) {
           const promoObj = sanitizeBookingPromo(apt.promo, apt.notes);
           return {
             id: apt.id,
-            bookingCode: String(apt.bookingCode || apt.id.slice(-6)).toUpperCase(),
+            bookingCode: getFallbackBookingCode(apt),
             date: apt.date,
             timeSlot: apt.timeSlot || apt.time,
             durationMinutes: getAppointmentDuration(apt, shop),
@@ -575,7 +622,7 @@ export default async function handler(request, context) {
         const localNow = getShopLocalNow(shop, now);
         const appointments = await getShopAppointments(shopSlug);
         const idx = appointments.findIndex((a) => {
-          const matchesId = cleanId ? String(a.id) === cleanId : String(a.bookingCode || a.id?.slice(-6)).toUpperCase() === cleanCode;
+          const matchesId = cleanId ? String(a.id) === cleanId : getFallbackBookingCode(a) === cleanCode;
           return matchesId && matchesBookingCredentials(a, { tokens: cleanToken ? [cleanToken] : [], phoneKey: cleanPhoneKey, bookingCode: cleanCode });
         });
         if (idx === -1) {
@@ -642,7 +689,7 @@ export default async function handler(request, context) {
         return new Response(JSON.stringify({
           success: true,
           bookingId: target.id,
-          bookingCode: String(target.bookingCode || target.id.slice(-6)).toUpperCase(),
+          bookingCode: getFallbackBookingCode(target),
           status: 'cancelled',
           cancelledBy: 'client',
           date: target.date,
@@ -743,7 +790,7 @@ export default async function handler(request, context) {
       }
 
       const [sh, sm] = String(slotTime).split(':').map(Number);
-      if (isNaN(sh) || isNaN(sm)) {
+      if (isNaN(sh) || isNaN(sm) || sh < 0 || sh > 23 || sm < 0 || sm > 59) {
         return new Response(
           JSON.stringify({ success: false, error: 'outside_business_hours', message: 'Formato de hora inválido.' }),
           { status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
@@ -753,19 +800,18 @@ export default async function handler(request, context) {
       const matchedService = Array.isArray(shop.services)
         ? shop.services.find((s) => s.id === serviceId || s.name === serviceId)
         : null;
-      const durationMinutes = Math.max(
-        15,
-        Math.min(
-          240,
-          Number(body.durationMinutes) ||
-            Number(matchedService?.durationMinutes) ||
-            Number(shop.schedule?.slotMinutes || shop.schedule?.slotIntervalMinutes || 30)
-        )
-      );
+      const rawDuration = matchedService
+        ? Number(matchedService.durationMinutes) || Number(shop.schedule?.slotMinutes || shop.schedule?.slotIntervalMinutes || 30)
+        : Number(body.durationMinutes) || Number(shop.schedule?.slotMinutes || shop.schedule?.slotIntervalMinutes || 30);
+      const durationMinutes = Math.max(15, Math.min(240, rawDuration));
+      const authoritativePrice = matchedService && matchedService.price !== undefined
+        ? Number(matchedService.price)
+        : (body.price !== undefined && !isNaN(Number(body.price)) ? Number(body.price) : 35);
 
       const slotMinutes = sh * 60 + sm;
       const openMinutes = getScheduleMinutes(dayHrs.openTime ?? shop.schedule?.openTime, 9 * 60 + 30);
       const closeMinutes = getScheduleMinutes(dayHrs.closeTime ?? shop.schedule?.closeTime, 19 * 60 + 30);
+      const breakRange = resolveDayBreakRange(dayHrs, shop.schedule);
 
       if (slotMinutes < openMinutes || slotMinutes >= closeMinutes || slotMinutes + durationMinutes > closeMinutes) {
         return new Response(
@@ -776,6 +822,17 @@ export default async function handler(request, context) {
               slotMinutes + durationMinutes > closeMinutes && slotMinutes < closeMinutes
                 ? `El tratamiento (${durationMinutes} min) supera la hora de cierre (${dayHrs.closeTime || shop.schedule?.closeTime || '19:30'}).`
                 : 'Horario fuera del horario del salón.',
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+        );
+      }
+
+      if (overlapsBreak(slotMinutes, slotMinutes + durationMinutes, breakRange)) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: 'outside_business_hours',
+            message: `El horario coincide con el descanso de mediodía (${breakRange.startStr}–${breakRange.endStr}).`,
           }),
           { status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
         );
@@ -815,7 +872,17 @@ export default async function handler(request, context) {
           collision = activeDayApts.some((a) => overlapsApt(a));
           assigned = specialists[0];
         } else if (barberId && barberId !== 'any') {
-          const target = specialists.find((b) => b.id === barberId || b.name === barberId) || { id: barberId, name: barberId };
+          const target = specialists.find((b) => b.id === barberId || b.name === barberId);
+          if (!target) {
+            return new Response(
+              JSON.stringify({
+                success: false,
+                error: 'invalid_barber',
+                message: 'La especialista seleccionada no está disponible en este salón.',
+              }),
+              { status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
+            );
+          }
           assigned = target;
           collision = activeDayApts.some((a) => overlapsApt(a) && appointmentMatchesSpecialist(a, target, specialists));
         } else {
@@ -841,17 +908,11 @@ export default async function handler(request, context) {
         }
 
         const holdDurationMs = 10 * 60 * 1000;
-        const resolvedId =
-          barberId && barberId !== 'any'
-            ? barberId
-            : assigned?.id || specialists[0]?.id || 'any';
-        const resolvedName =
-          barberId && barberId !== 'any'
-            ? body.barberName || assigned?.name || resolvedId
-            : assigned?.name || specialists[0]?.name || 'Especialista disponible';
+        const resolvedId = assigned?.id || specialists[0]?.id || 'any';
+        const resolvedName = assigned?.name || specialists[0]?.name || 'Especialista disponible';
 
-        const newId = `apt-${now}-${Math.random().toString(36).slice(2, 7)}`;
-        const bookingCode = newId.slice(-6).toUpperCase();
+        const newId = `apt-${now}-${crypto.randomBytes(3).toString('hex')}`;
+        const bookingCode = generateBookingCode();
         const cancelToken = crypto.randomBytes(6).toString('hex');
         const promoRecord = sanitizeBookingPromo(body.promo, notes);
 
@@ -868,9 +929,9 @@ export default async function handler(request, context) {
           barberId: resolvedId,
           barberName: resolvedName,
           serviceId: matchedService?.id || serviceId || shop.services?.[0]?.id || 'service-1',
-          serviceName: body.serviceName || matchedService?.name || serviceId || 'Tratamiento Beauty',
+          serviceName: matchedService?.name || body.serviceName || serviceId || 'Tratamiento Beauty',
           durationMinutes,
-          price: body.price ?? matchedService?.price ?? 35,
+          price: authoritativePrice,
           priceLabel: matchedService?.priceLabel || (matchedService?.price !== undefined ? `${matchedService.price}€` : ''),
           date,
           timeSlot: slotTime,

@@ -241,6 +241,21 @@ export function normalizeShopSlug(rawSlug) {
     .replace(/^-+|-+$/g, '');
 }
 
+/**
+ * Permissive slug sanitizer for live typing in <input onChange>.
+ * Unlike normalizeShopSlug it KEEPS a trailing hyphen, so users can type "mi-salon"
+ * character by character. Always run normalizeShopSlug() on blur/submit.
+ */
+export function sanitizeSlugInput(rawSlug) {
+  if (!rawSlug || typeof rawSlug !== 'string') return '';
+  return rawSlug
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '');
+}
+
 export function getShopVertical(shop = null, slug = '') {
   const cleanSlug = normalizeShopSlug(slug || shop?.slug || '');
   if (

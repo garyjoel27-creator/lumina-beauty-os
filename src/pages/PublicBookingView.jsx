@@ -291,6 +291,23 @@ const PublicBookingView = () => {
     setCurrentStep(2);
   };
 
+  const handleClearPromo = () => {
+    soundFx.playClick();
+    setSelectedPromo(null);
+    setNotes((prev) =>
+      String(prev || '')
+        .replace(/^Promo\s*\/\s*Producto:\s*[^·]+(?:\s*·\s*)?/i, '')
+        .trim()
+    );
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      const nextUrl = new URL(window.location.href);
+      if (nextUrl.searchParams.has('promo')) {
+        nextUrl.searchParams.delete('promo');
+        window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+      }
+    }
+  };
+
   useEffect(() => {
     if (typeof window === 'undefined' || marketingPromos.length === 0 || selectedPromo) return;
     const promoParam = new URLSearchParams(window.location.search).get('promo');
@@ -615,29 +632,9 @@ const PublicBookingView = () => {
         });
       }
     } catch {
-      const nextSaved = {
-        clientName: cleanNameInput || savedProfile?.clientName || '',
-        clientPhone: clientPhone.trim(),
-        lastServiceId: selectedService?.id || '',
-        lastServiceName: selectedService?.name || '',
-      };
-      if (rememberProfile) {
-        savePublicClientProfile(slug, nextSaved);
-        setSavedProfile(nextSaved);
-      } else {
-        clearPublicClientProfile(slug);
-        setSavedProfile(null);
-      }
-      // Offline graceful confirmation
-      setConfirmation({
-        mode: effectiveBookingMode,
-        serviceName: selectedService?.name,
-        durationMinutes: Number(selectedService?.durationMinutes) || 60,
-        date: selectedDate,
-        timeSlot: selectedSlot,
-        specialist: 'Equipo del Salón',
-        message: 'Solicitud lista. Confírmala también por WhatsApp con el salón.',
-      });
+      setErrorMsg(
+        'Sin conexión con el servidor para confirmar tu cita. Comprueba tu red e inténtalo de nuevo o escríbenos por WhatsApp.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -1237,7 +1234,8 @@ const PublicBookingView = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSelectedPromo(null)}
+                  data-testid="clear-promo-btn"
+                  onClick={handleClearPromo}
                   className="px-2.5 py-1 rounded-lg bg-white border border-[#E5C5BE] text-[11px] font-bold text-[#6E5A54] hover:text-[#2A201D] shrink-0 cursor-pointer"
                 >
                   Quitar

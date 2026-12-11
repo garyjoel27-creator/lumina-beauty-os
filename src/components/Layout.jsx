@@ -111,7 +111,7 @@ const Layout = () => {
     if (edition === 'peluqueria') {
       switchShop('peluqueria-estetica', '1234');
     } else {
-      switchShop('campodonico-nails', '2023');
+      switchShop('campodonico-nails', '');
     }
   };
 
@@ -880,7 +880,7 @@ const Layout = () => {
       <MarketingStudioModal isOpen={isMarketingOpen} onClose={() => setIsMarketingOpen(false)} />
       <SalonPinLockModal
         isOpen={isPinLocked || needsPinSync}
-        expectedPin={activeShop?.pin || '2023'}
+        expectedPin={activeShop?.pin || ''}
         shopName={activeShop?.name || 'LUMINA BEAUTY'}
         onVerifyPin={verifyAndUnlockShopPin}
         onCancel={isPinLocked && !needsPinSync ? () => setIsPinLocked(false) : null}

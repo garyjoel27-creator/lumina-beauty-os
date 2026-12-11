@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Sparkles, Lock, ArrowRight } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
-import { normalizeShopSlug } from '../lib/shopUtils';
+import { normalizeShopSlug, sanitizeSlugInput } from '../lib/shopUtils';
 import { soundFx } from '../lib/soundFx';
 
 export default function TenantLoginView() {
@@ -22,7 +22,7 @@ export default function TenantLoginView() {
     const cleanSlug = normalizeShopSlug(slugInput);
     const cleanPin = pinInput.trim();
     if (!cleanSlug) {
-      setErrorMsg('Introduce el código de tu salón (ej. campodonico-nails).');
+      setErrorMsg('Introduce el código de tu salón (ej. mi-salon).');
       return;
     }
     if (!/^\d{4}$/.test(cleanPin)) {
@@ -111,9 +111,10 @@ export default function TenantLoginView() {
               value={slugInput}
               onChange={(e) => {
                 setErrorMsg('');
-                setSlugInput(normalizeShopSlug(e.target.value));
+                setSlugInput(sanitizeSlugInput(e.target.value));
               }}
-              placeholder="ej. campodonico-nails"
+              onBlur={(e) => setSlugInput(normalizeShopSlug(e.target.value))}
+              placeholder="ej. mi-salon"
               autoCapitalize="none"
               autoCorrect="off"
               className="w-full px-4 py-3 rounded-xl bg-[#FAF6F2] border border-[#E9D9CF] focus:border-[#C87A72] focus:outline-none text-sm font-mono text-[#2A201D]"

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Printer,
@@ -20,10 +20,11 @@ import {
   buildWhatsAppUrl,
 } from '../lib/shopUtils';
 import { soundFx } from '../lib/soundFx';
+import { generateQrDataUrl } from '../lib/qrGenerator';
 
 export const SalonPinLockModal = ({
   isOpen,
-  expectedPin = '2023',
+  expectedPin = '',
   shopName = 'LUMINA BEAUTY',
   onVerifyPin,
   onCancel,
@@ -137,12 +138,24 @@ const QRPosterModal = ({ isOpen, onClose, onLockScreen }) => {
   const [activeTab, setActiveTab] = useState('share'); // 'share' | 'qr'
   const [copied, setCopied] = useState(false);
   const [copiedAutoReply, setCopiedAutoReply] = useState(false);
-
-  if (!isOpen) return null;
+  const [qrImageUrl, setQrImageUrl] = useState('');
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://lumina-beauty-gary.netlify.app';
   const portalUrl = buildCustomerPortalUrl(origin, activeShopSlug);
-  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&color=2A201D&bgcolor=FFFDFB&data=${encodeURIComponent(portalUrl)}`;
+
+  useEffect(() => {
+    if (!isOpen || !portalUrl) return;
+    let cancelled = false;
+    generateQrDataUrl(portalUrl, { width: 360, margin: 2, dark: '#2A201D', light: '#FFFFFF' }).then((url) => {
+      if (!cancelled && url) setQrImageUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, portalUrl]);
+
+  if (!isOpen) return null;
+
   const waAutoReply = buildWhatsAppAutoReplyTemplate(activeShop?.name || 'nuestro salón', portalUrl);
 
   const handleCopy = async () => {
@@ -296,8 +309,17 @@ const QRPosterModal = ({ isOpen, onClose, onLockScreen }) => {
                 Escanea el código para reservar tu cita en segundos ✨
               </p>
 
-              <div className="mt-4 inline-block p-4 rounded-3xl bg-white border-2 border-[#E9D9CF] shadow-[0_14px_30px_-10px_rgba(184,101,102,0.2)]">
-                <img src={qrImageUrl} alt="Código QR de reservas" className="w-48 h-48 sm:w-56 sm:h-56 mx-auto rounded-xl" />
+              <div
+                className="mt-4 inline-block p-4 rounded-3xl border-2 border-[#E9D9CF] shadow-[0_14px_30px_-10px_rgba(184,101,102,0.2)]"
+                style={{ backgroundColor: '#FFFFFF' }}
+              >
+                {qrImageUrl ? (
+                  <img src={qrImageUrl} alt="Código QR de reservas" className="w-48 h-48 sm:w-56 sm:h-56 mx-auto rounded-xl" />
+                ) : (
+                  <div className="w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center text-xs font-bold text-[#2A201D]">
+                    Generando QR…
+                  </div>
+                )}
               </div>
 
               <div className="mt-3 space-y-1 text-xs text-[#6E5A54]">

@@ -51,7 +51,10 @@ import {
   matchClientsByQuery,
   getActiveBarbers,
   getShopLocalDateTime,
+  normalizeShopSlug,
+  sanitizeSlugInput,
 } from '../src/lib/shopUtils.js';
+import { generateQrDataUrl } from '../src/lib/qrGenerator.js';
 import {
   mergeSyncedAppointments,
   mergeSyncedClients,
@@ -60,6 +63,7 @@ import {
   enqueueOutboxAction,
   getOutbox,
   replayOutbox,
+  fetchAdminShops,
 } from '../src/lib/syncService.js';
 
 const VALID_RGPD_CONSENT = {
@@ -1769,7 +1773,16 @@ await test('36. Promo traceability, RGPD-safe lookup, 2h self-cancel guard, slot
       headers: { 'Content-Type': 'application/json', 'x-shop-pin': '2023' },
       body: JSON.stringify({
         action: 'update_shop_schedule',
-        payload: { schedule: { workDays: [0, 1, 2, 3, 4, 5, 6], openTime: '00:00', closeTime: '23:59', slotMinutes: 15 } },
+        payload: {
+          schedule: {
+            workDays: [0, 1, 2, 3, 4, 5, 6],
+            openTime: '00:00',
+            closeTime: '23:59',
+            slotMinutes: 15,
+            // Per-day hours override openTime/closeTime, so pin them too (test must not depend on time of day)
+            hoursByDay: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [String(d), { openTime: '00:00', closeTime: '23:59' }])),
+          },
+        },
       }),
     }),
     { params: { shopSlug: slug } }
@@ -1967,6 +1980,33 @@ await test('36. Promo traceability, RGPD-safe lookup, 2h self-cancel guard, slot
   const lateCancelJson = await lateCancelRes.json();
   assert.equal(lateCancelJson.error, 'cancel_too_late');
   assert.equal(lateCancelJson.cancelMinMinutes, 120);
+});
+
+await test('37. Slug hyphen typing, offline /admin auth rejection, RGPD marketing consent & offline QR generator', async () => {
+  assert.equal(sanitizeSlugInput('campodonico-'), 'campodonico-');
+  assert.equal(sanitizeSlugInput('Studio Rosé-'), 'studio-rose-');
+  assert.equal(normalizeShopSlug('campodonico-'), 'campodonico');
+
+  const offlineAdmin = await fetchAdminShops('fake-offline-key', {
+    fetch: () => Promise.reject(new Error('network_down')),
+  });
+  assert.equal(offlineAdmin.success, false);
+  assert.equal(offlineAdmin.status, 503);
+
+  const photos = getClientMarketingPhotos(
+    {
+      name: 'Sofía VIP',
+      consent: { signed: true, permissions: { photosMarketing: true } },
+      treatments: [{ name: 'Manicura Rusa SPA', beforePhoto: 'b.jpg', afterPhoto: 'a.jpg' }],
+    },
+    'nails'
+  );
+  assert.equal(photos.hasMarketingConsent, true);
+  assert.equal(photos.serviceName, 'Manicura Rusa SPA');
+
+  const qr = await generateQrDataUrl('https://lumina-beauty-gary.netlify.app/r/campodonico-nails');
+  assert.equal(qr.startsWith('data:image/png;base64,'), true);
+  assert.ok(qr.length > 200);
 });
 
 console.log(`\n---------------------------------------------------------------------`);

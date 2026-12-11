@@ -2,6 +2,13 @@ import { getStore } from '@netlify/blobs';
 import crypto from 'node:crypto';
 
 const memoryStore = new Map();
+const memoryEtags = new Map();
+let memoryEtagSeq = 0;
+
+function nextMemEtag() {
+  memoryEtagSeq += 1;
+  return `"mem-${memoryEtagSeq}"`;
+}
 
 export const STORE_NAME = 'lumina_beauty_platform';
 export const DEFAULT_SHOP_SLUG = 'campodonico-nails';
@@ -171,6 +178,8 @@ export function resetShopLocks() {
 
 export function resetMemoryStore() {
   memoryStore.clear();
+  memoryEtags.clear();
+  memoryEtagSeq = 0;
   resetShopLocks();
 }
 
@@ -206,6 +215,13 @@ export function getBeautyStore() {
     }
   }
 
+  const normalizeWriteResult = (res) => {
+    if (res && typeof res === 'object' && 'modified' in res) {
+      return { etag: res.etag ?? null, modified: Boolean(res.modified) };
+    }
+    return { etag: res?.etag ?? null, modified: true };
+  };
+
   const memAdapter = {
     async get(key, options = {}) {
       const val = memoryStore.get(key);
@@ -219,6 +235,19 @@ export function getBeautyStore() {
       }
       return val;
     },
+    async getWithMetadata(key, options = {}) {
+      const val = memoryStore.get(key);
+      if (val === undefined || val === null) return null;
+      let data = val;
+      if (options.type === 'json') {
+        try {
+          data = typeof val === 'string' ? JSON.parse(val) : val;
+        } catch {
+          return null;
+        }
+      }
+      return { data, etag: memoryEtags.get(key) || null, metadata: {} };
+    },
     async getJSON(key) {
       const val = memoryStore.get(key);
       if (val === undefined || val === null) return null;
@@ -228,14 +257,26 @@ export function getBeautyStore() {
         return null;
       }
     },
-    async set(key, value) {
+    async set(key, value, options = {}) {
+      const exists = memoryStore.has(key);
+      const currentEtag = memoryEtags.get(key) || null;
+      if (options?.onlyIfNew && exists) {
+        return { etag: currentEtag, modified: false };
+      }
+      if (options?.onlyIfMatch && (!exists || currentEtag !== options.onlyIfMatch)) {
+        return { etag: currentEtag, modified: false };
+      }
       memoryStore.set(key, typeof value === 'string' ? value : JSON.stringify(value));
+      const etag = nextMemEtag();
+      memoryEtags.set(key, etag);
+      return { etag, modified: true };
     },
-    async setJSON(key, value) {
-      memoryStore.set(key, JSON.stringify(value));
+    async setJSON(key, value, options = {}) {
+      return this.set(key, JSON.stringify(value), options);
     },
     async delete(key) {
       memoryStore.delete(key);
+      memoryEtags.delete(key);
     },
     async list(options = {}) {
       const prefix = options.prefix || '';
@@ -247,13 +288,14 @@ export function getBeautyStore() {
     },
   };
 
-  if (!realStore) return { ...memAdapter, getWithMetadata: null };
+  if (!realStore) return memAdapter;
 
   return {
     async get(key, options = {}) {
       try {
         return await realStore.get(key, options);
-      } catch {
+      } catch (err) {
+        if (isBlobsConfigured()) throw err;
         return memAdapter.get(key, options);
       }
     },
@@ -270,44 +312,57 @@ export function getBeautyStore() {
           return await realStore.getJSON(key);
         }
         return await realStore.get(key, { type: 'json' });
-      } catch {
+      } catch (err) {
+        if (isBlobsConfigured()) throw err;
         return memAdapter.getJSON(key);
       }
     },
     async set(key, value, options) {
-      await memAdapter.set(key, value);
+      const serialized = typeof value === 'string' ? value : JSON.stringify(value);
       try {
-        await realStore.set(key, typeof value === 'string' ? value : JSON.stringify(value), options);
+        const rawRes = await realStore.set(key, serialized, options);
+        const result = normalizeWriteResult(rawRes);
+        if (result.modified) {
+          memoryStore.set(key, serialized);
+          if (result.etag) memoryEtags.set(key, result.etag);
+        }
+        return result;
       } catch (err) {
-        if (options?.onlyIfMatch) throw err;
-        // fallback already saved
+        if (options?.onlyIfMatch || options?.onlyIfNew || isBlobsConfigured()) throw err;
+        return await memAdapter.set(key, serialized, options);
       }
     },
     async setJSON(key, value, options) {
-      await memAdapter.setJSON(key, value);
+      const serialized = JSON.stringify(value);
       try {
-        if (typeof realStore.setJSON === 'function') {
-          await realStore.setJSON(key, value, options);
-        } else {
-          await realStore.set(key, JSON.stringify(value), options);
+        const rawRes =
+          typeof realStore.setJSON === 'function'
+            ? await realStore.setJSON(key, value, options)
+            : await realStore.set(key, serialized, options);
+        const result = normalizeWriteResult(rawRes);
+        if (result.modified) {
+          memoryStore.set(key, serialized);
+          if (result.etag) memoryEtags.set(key, result.etag);
         }
+        return result;
       } catch (err) {
-        if (options?.onlyIfMatch) throw err;
-        // fallback already saved
+        if (options?.onlyIfMatch || options?.onlyIfNew || isBlobsConfigured()) throw err;
+        return await memAdapter.setJSON(key, value, options);
       }
     },
     async delete(key) {
-      await memAdapter.delete(key);
       try {
         await realStore.delete(key);
-      } catch {
-        // ignore
+      } catch (err) {
+        if (isBlobsConfigured()) throw err;
       }
+      await memAdapter.delete(key);
     },
     async list(options = {}) {
       try {
         return await realStore.list(options);
-      } catch {
+      } catch (err) {
+        if (isBlobsConfigured()) throw err;
         return memAdapter.list(options);
       }
     },
@@ -340,9 +395,19 @@ function mergeClientTreatmentsList(existingList = [], incomingList = []) {
       byKey.set(key, { ...t });
     } else {
       const merged = preferIncoming ? { ...prev, ...t } : { ...t, ...prev };
-      merged.beforePhoto = t.beforePhoto || prev.beforePhoto || '';
-      merged.afterPhoto = t.afterPhoto || prev.afterPhoto || '';
+      const mergedBefore = t.beforePhoto || t.photos?.before || prev.beforePhoto || prev.photos?.before || '';
+      const mergedAfter = t.afterPhoto || t.photos?.after || prev.afterPhoto || prev.photos?.after || '';
+      merged.beforePhoto = mergedBefore;
+      merged.afterPhoto = mergedAfter;
       merged.photo = t.photo || prev.photo || '';
+      if (t.photos || prev.photos || mergedBefore || mergedAfter) {
+        merged.photos = {
+          ...(prev.photos || {}),
+          ...(t.photos || {}),
+          ...(mergedBefore ? { before: mergedBefore } : {}),
+          ...(mergedAfter ? { after: mergedAfter } : {}),
+        };
+      }
       byKey.set(key, merged);
     }
   };
@@ -351,20 +416,41 @@ function mergeClientTreatmentsList(existingList = [], incomingList = []) {
   return Array.from(byKey.values()).sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
 }
 
+export function normalizeBono(b) {
+  if (!b || typeof b !== 'object') return b;
+  const label = String(b.title || b.name || 'Bono VIP').trim();
+  const total = Math.max(1, Number(b.total ?? b.totalSessions ?? 4) || 4);
+  const used = Math.max(0, Math.min(total, Number(b.used ?? b.usedSessions ?? 0) || 0));
+  return {
+    ...b,
+    title: label,
+    name: label,
+    total,
+    used,
+    totalSessions: total,
+    usedSessions: used,
+  };
+}
+
 function mergeClientBonosList(existingList = [], incomingList = []) {
   const byKey = new Map();
-  const pushBono = (b) => {
-    if (!b || typeof b !== 'object') return;
+  const pushBono = (raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    const b = normalizeBono(raw);
     const key = b.id ? `id:${String(b.id)}` : `title:${String(b.title || b.name || '')}`;
     const prev = byKey.get(key);
     if (!prev) {
-      byKey.set(key, { ...b });
+      byKey.set(key, b);
     } else {
+      const total = Math.max(Number(prev.total || 0), Number(b.total || 0));
+      const used = Math.min(total, Math.max(Number(prev.used || 0), Number(b.used || 0)));
       byKey.set(key, {
         ...prev,
         ...b,
-        total: Math.max(Number(prev.total || 0), Number(b.total || 0)),
-        used: Math.max(Number(prev.used || 0), Number(b.used || 0)),
+        total,
+        used,
+        totalSessions: total,
+        usedSessions: used,
       });
     }
   };
@@ -674,20 +760,28 @@ export async function setShopSales(shopSlug, sales) {
 // Distributed Atomic CAS Updates, Monotonic Sync Version, Signed Media & Backups
 // ============================================================================
 
-export async function updateJSONAtomic(key, fallbackDefault, mutatorFn) {
-  const store = getBeautyStore();
+export async function updateJSONAtomic(key, fallbackDefault, mutatorFn, options = {}) {
+  const store = options?.store || getBeautyStore();
+  const maxAttempts = Math.max(1, Number(options?.maxAttempts) || 6);
   if (typeof store.getWithMetadata === 'function') {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const res = await store.getWithMetadata(key, { type: 'json' }).catch(() => null);
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const res = await store.getWithMetadata(key, { type: 'json' });
       const current = res?.data ?? fallbackDefault;
       const nextVal = await mutatorFn(current);
+      const writeOpts = res?.etag ? { onlyIfMatch: res.etag } : { onlyIfNew: true };
       try {
-        await store.setJSON(key, nextVal, res?.etag ? { onlyIfMatch: res.etag } : undefined);
-        return nextVal;
+        const writeRes = await store.setJSON(key, nextVal, writeOpts);
+        if (!writeRes || writeRes.modified !== false) {
+          return nextVal;
+        }
+        if (attempt === maxAttempts - 1) {
+          throw new Error(`atomic_cas_conflict:${key}`);
+        }
       } catch (err) {
-        if (attempt === 3) throw err;
-        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        if (attempt === maxAttempts - 1) throw err;
       }
+      const backoffMs = 20 * (attempt + 1) + Math.floor(Math.random() * 15);
+      await new Promise((r) => setTimeout(r, backoffMs));
     }
   }
   return await withShopLock(`blob:${key}`, async () => {
@@ -791,11 +885,14 @@ export function extractMediaIdsFromClient(client) {
   };
   inspect(client.avatar);
   inspect(client.photo);
+  inspect(client.consent?.signatureDataUrl);
   if (Array.isArray(client.treatments)) {
     for (const t of client.treatments) {
       inspect(t?.beforePhoto);
       inspect(t?.afterPhoto);
       inspect(t?.photo);
+      inspect(t?.photos?.before);
+      inspect(t?.photos?.after);
     }
   }
   if (Array.isArray(client.gallery)) {
@@ -829,6 +926,12 @@ export async function offloadClientMedia(shopSlug, clientObj, shopPin) {
 
   if (clone.avatar) clone.avatar = await convertField(clone.avatar);
   if (clone.photo) clone.photo = await convertField(clone.photo);
+  if (clone.consent && typeof clone.consent === 'object' && clone.consent.signatureDataUrl) {
+    clone.consent = {
+      ...clone.consent,
+      signatureDataUrl: await convertField(clone.consent.signatureDataUrl),
+    };
+  }
   if (Array.isArray(clone.treatments)) {
     clone.treatments = await Promise.all(
       clone.treatments.map(async (t) => {
@@ -837,6 +940,12 @@ export async function offloadClientMedia(shopSlug, clientObj, shopPin) {
         if (copy.beforePhoto) copy.beforePhoto = await convertField(copy.beforePhoto);
         if (copy.afterPhoto) copy.afterPhoto = await convertField(copy.afterPhoto);
         if (copy.photo) copy.photo = await convertField(copy.photo);
+        if (copy.photos && typeof copy.photos === 'object') {
+          const nextPhotos = { ...copy.photos };
+          if (nextPhotos.before) nextPhotos.before = await convertField(nextPhotos.before);
+          if (nextPhotos.after) nextPhotos.after = await convertField(nextPhotos.after);
+          copy.photos = nextPhotos;
+        }
         return copy;
       })
     );
@@ -873,6 +982,12 @@ export function refreshClientMediaSignatures(shopSlug, clients, shopPin) {
     const next = { ...c };
     if (next.avatar) next.avatar = resign(next.avatar);
     if (next.photo) next.photo = resign(next.photo);
+    if (next.consent && typeof next.consent === 'object' && next.consent.signatureDataUrl) {
+      next.consent = {
+        ...next.consent,
+        signatureDataUrl: resign(next.consent.signatureDataUrl),
+      };
+    }
     if (Array.isArray(next.treatments)) {
       next.treatments = next.treatments.map((t) =>
         t && typeof t === 'object'
@@ -881,6 +996,15 @@ export function refreshClientMediaSignatures(shopSlug, clients, shopPin) {
               ...(t.beforePhoto ? { beforePhoto: resign(t.beforePhoto) } : {}),
               ...(t.afterPhoto ? { afterPhoto: resign(t.afterPhoto) } : {}),
               ...(t.photo ? { photo: resign(t.photo) } : {}),
+              ...(t.photos && typeof t.photos === 'object'
+                ? {
+                    photos: {
+                      ...t.photos,
+                      ...(t.photos.before ? { before: resign(t.photos.before) } : {}),
+                      ...(t.photos.after ? { after: resign(t.photos.after) } : {}),
+                    },
+                  }
+                : {}),
             }
           : t
       );

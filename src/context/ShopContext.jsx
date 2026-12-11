@@ -604,7 +604,7 @@ export function ShopProvider({ children, initialSlug = null, customStorage = nul
       const cleanPin = String(pinAttempt || '').trim();
       if (!/^\d{4}$/.test(cleanPin)) return { success: false, error: 'PIN inválido (4 dígitos)' };
       const fetchFn = customFetch || (typeof fetch !== 'undefined' ? fetch : null);
-      const expectedLocal = activeShop?.pin || getFallbackShopForSlug(activeShopSlug, storage, false)?.pin || '2023';
+      const expectedLocal = activeShop?.pin || getFallbackShopForSlug(activeShopSlug, storage, false)?.pin || '';
 
       if (fetchFn) {
         try {

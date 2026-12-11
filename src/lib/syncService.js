@@ -509,7 +509,7 @@ export class SyncEngine {
           {
             config: resolvedConfig,
             appointments: mergedAppointments,
-            queue: Array.isArray(data.queue) && data.queue.length > 0 ? data.queue : currentLocal.queue,
+            queue: Array.isArray(data.queue) ? data.queue : currentLocal.queue,
             clients: mergedClients,
             sales: mergedSales,
             lastSync: Date.now(),
@@ -570,14 +570,18 @@ export async function dispatchSalonAction(shopSlug, pin, action, payload, option
         );
         const { list: updatedClients } = upsertClientInList(baseClients, data.client);
         saveLocalShopState(shopSlug, { clients: updatedClients }, storage);
-      } else if (action === 'ack_cancel' && payload?.appointmentId) {
+      } else if (action === 'ack_cancel' && (payload?.appointmentId || payload?.all)) {
         const local = loadLocalShopState(shopSlug, storage);
         const updatedApts = (local.appointments || []).map((a) =>
-          a.id === payload.appointmentId ? { ...a, cancelAlertSeen: true } : a
+          payload?.all || a.id === payload.appointmentId ? { ...a, cancelAlertSeen: true } : a
         );
         saveLocalShopState(shopSlug, { appointments: updatedApts }, storage);
       }
       return data;
+    }
+    if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+      const errData = await res.json().catch(() => null);
+      return { success: false, queued: false, status: res.status, error: errData?.message || `HTTP ${res.status}` };
     }
     enqueueOutboxAction(shopSlug, action, payload, storage);
     return { success: false, queued: true, status: res.status };
@@ -764,7 +768,14 @@ export async function fetchAdminShops(adminKey = '', options = {}) {
   const storage = getEffectiveStorage(options.storage);
   const fetchFn = options.fetch || (typeof fetch !== 'undefined' ? fetch : null);
   const apiBase = options.apiBase || '';
-  if (!fetchFn) return { success: true, shops: getLocalShopsIndex(storage) };
+  if (!fetchFn) {
+    return {
+      success: false,
+      status: 503,
+      offline: true,
+      error: 'Se requiere conexión activa para autenticar el panel Super-Admin.',
+    };
+  }
   try {
     const res = await fetchFn(`${apiBase}/api/admin/shops`, {
       method: 'GET',
@@ -779,9 +790,14 @@ export async function fetchAdminShops(adminKey = '', options = {}) {
       return { success: false, error: data?.message || 'Clave maestra incorrecta', status: res.status };
     }
   } catch {
-    // offline fallback ONLY when network request throws
+    // Network error: never grant Super-Admin access offline
   }
-  return { success: true, shops: getLocalShopsIndex(storage), fallback: true };
+  return {
+    success: false,
+    status: 503,
+    offline: true,
+    error: 'Se requiere conexión activa para autenticar el panel Super-Admin.',
+  };
 }
 
 export async function provisionShop(shopData, adminKey = '', options = {}) {

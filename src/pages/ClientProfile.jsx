@@ -449,7 +449,7 @@ const ClientProfile = () => {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
     showToastMsg(`Portabilidad descargada: ${safeSlug}-datos-rgpd.json`);
   };
 

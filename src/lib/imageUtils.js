@@ -4,7 +4,7 @@
  * and genuine 1080×1920 (9:16) Quiet Luxury Before/After PNG card exporter.
  */
 
-export async function compressImageToDataUrl(file, maxWidth = 1080, quality = 0.82) {
+export async function compressImageToDataUrl(file, maxWidth = 1080, quality = 0.82, maxHeight = maxWidth) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
@@ -12,7 +12,9 @@ export async function compressImageToDataUrl(file, maxWidth = 1080, quality = 0.
       const img = new Image();
       img.onerror = () => reject(new Error('Formato de imagen inválido'));
       img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const scaleW = img.width > maxWidth ? maxWidth / img.width : 1;
+        const scaleH = img.height > maxHeight ? maxHeight / img.height : 1;
+        const scale = Math.min(scaleW, scaleH);
         const w = Math.round(img.width * scale);
         const h = Math.round(img.height * scale);
         const canvas = document.createElement('canvas');

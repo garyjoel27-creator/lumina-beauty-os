@@ -14,8 +14,11 @@ export function getRetentionRadarAlert(client, vertical = 'nails', referenceDate
   if (!client || !Array.isArray(client.treatments) || client.treatments.length === 0) {
     return { status: 'new', daysSince: 0, dueNow: false, label: 'Nueva clienta', message: '' };
   }
-  const latest = client.treatments[0];
-  const ts = Number(latest.timestamp) || Date.now();
+  const sorted = [...client.treatments].sort(
+    (a, b) => (Number(b?.timestamp) || 0) - (Number(a?.timestamp) || 0)
+  );
+  const latest = sorted[0];
+  const ts = Number(latest?.timestamp) || referenceDate;
   const daysSince = Math.max(0, Math.floor((referenceDate - ts) / DAY_MS));
   const minCycle = vertical === 'nails' ? 18 : 21;
   const maxCycle = vertical === 'nails' ? 21 : 28;
